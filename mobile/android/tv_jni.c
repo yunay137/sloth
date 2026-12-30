@@ -25,6 +25,10 @@ Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionNew(JNIEnv *env, jobject th
     const char *l = (*env)->GetStringUTFChars(env, lang, NULL);
     char err[256] = {0};
     tinyasr_session *s = tinyasr_session_new((tinyasr_models *)(intptr_t)handle, l, NULL, (uint32_t)beam, 0, err, sizeof(err));
+    if (s) {
+        tinyvoice_session_set_instant(s, 80u);
+        tinyvoice_session_set_vad_skip(s, 1);
+    }
     (*env)->ReleaseStringUTFChars(env, lang, l);
     return (jlong)(intptr_t)s;
 }

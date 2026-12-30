@@ -86,6 +86,50 @@ static inline void *tv_calloc(size_t count, size_t size) {
     return calloc(count ? count : 1, size ? size : 1);
 }
 
+/* ---------- Reusable bump arena (zero malloc/free inside hot inference loops) ---------- */
+typedef struct {
+    uint8_t *base;
+    size_t cap;
+    size_t off;
+} tv_arena;
+
+static inline void tv_arena_init(tv_arena *a, size_t cap) {
+    a->base = (uint8_t *)tv_malloc(cap);
+    a->cap = cap;
+    a->off = 0;
+}
+
+static inline void tv_arena_free(tv_arena *a) {
+    free(a->base);
+    a->base = NULL;
+    a->cap = 0;
+    a->off = 0;
+}
+
+static inline size_t tv_arena_mark(const tv_arena *a) { return a->off; }
+static inline void tv_arena_reset(tv_arena *a, size_t mark) { a->off = mark; }
+
+static inline float *tv_arena_alloc_f32(tv_arena *a, size_t count) {
+    size_t bytes = count * sizeof(float);
+    size_t aligned = (a->off + 31u) & ~(size_t)31u;
+    if (a && a->base && aligned + bytes <= a->cap) {
+        float *p = (float *)(a->base + aligned);
+        a->off = aligned + bytes;
+        return p;
+    }
+    return (float *)tv_malloc(bytes ? bytes : sizeof(float));
+}
+
+static inline int tv_arena_owns(const tv_arena *a, const void *ptr) {
+    if (!a || !a->base || !ptr) return 0;
+    const uint8_t *p = (const uint8_t *)ptr;
+    return p >= a->base && p < a->base + a->cap;
+}
+
+static inline void tv_arena_maybe_free(const tv_arena *a, void *ptr) {
+    if (ptr && !tv_arena_owns(a, ptr)) free(ptr);
+}
+
 /* ---------- Thread pool ---------- */
 typedef struct tv_pool tv_pool;
 
@@ -370,12 +414,17 @@ tv_stack_state *tv_stream_states_new(const tinyasr_models *m);
 void tv_stream_states_free(const tinyasr_models *m, tv_stack_state *states);
 float *tv_encode_chunk(const tinyasr_models *m, const float *feats, int win_t, int lang,
                        float *embed_cache, tv_stack_state *states, int *processed, int *out_te);
+/* Zero-copy speculative lookahead: reads committed ring caches WITHOUT mutating state! */
+float *tv_encode_chunk_speculative(const tinyasr_models *m, const float *feats, int win_t, int lang,
+                                   const float *embed_cache, const tv_stack_state *states,
+                                   int processed, tv_arena *arena, int *out_te);
 
 /* EOU head */
 float tv_head_prob(const tinyasr_models *m, const float *enc, int te, const tv_token *toks, int n_toks);
 
 /* Decoder + Beam Search */
 void tv_dec_init(const tinyasr_models *m, tv_decoding *d, int lang);
+void tv_dec_copy(const tinyasr_models *m, const tv_decoding *src, tv_decoding *dst);
 void tv_dec_free(tv_decoding *d);
 tv_token *tv_decode_greedy(const tinyasr_models *m, const float *enc, int te, int lang,
                            tv_decoding *dec, uint32_t frame0, int *out_n);

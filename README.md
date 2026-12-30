@@ -89,6 +89,25 @@ Full pure-Blood implementation lives in `blood_tinyvoice/` (zero C FFI, zero GC,
 
 Binary sizes: **C11 = 139.8 KB** vs **Blood = 695.1 KB**.
 
+## Instant Voice-to-Type Upgrades (Qwen4 / DFlash2 / MFlashKV-Inspired)
+
+Both engines now implement:
+- **DFlash2-style speculative live typing (`--instant 80`)**: emits instant live preview words every 80 ms inside `tail` from a read-only snapshot of the committed state, then verifies & locks them into `open` on each 320 ms chunk.
+- **Fixed-size ring state cache & zero-alloc bump arena** (C11 `tv_arena`): eliminates per-layer heap churn inside streaming chunks.
+- **VAD silence short-circuiting**: skips Zipformer2 encoder layers during sustained silence to cut phone battery draw & thermals.
+
+Measured on `jfk.wav` (11.00 s, `en-es-it-pt.tzf`, 4 threads):
+
+| Mode | Engine | Load | Infer | RTFx | TTFW | Hop p50 | Hop p95 | Peak RSS |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Full `beam=4` | C11 | 19.9 ms | 127.2 ms | **86.5×** | — | — | — | **55.9 MB** |
+| Stream (320 ms) | C11 | 24.6 ms | 135.4 ms | **81.3×** | 1503.9 ms | 0.02 ms | 3.81 ms | **46.8 MB** |
+| Instant (80 ms) | C11 | 18.1 ms | 500.3 ms | **22.0×** | **1203.8 ms** (-300 ms) | **3.69 ms** | **3.77 ms** | **47.5 MB** |
+| Stream (320 ms) | Blood | 39.1 ms | 729.6 ms | **15.1×** | 1520.5 ms | 0.00 ms | 22.00 ms | **78.2 MB** |
+| Instant (80 ms) | Blood | 39.7 ms | 2887.0 ms | **3.8×** | **1220.4 ms** (-300 ms) | **20.32 ms** | **22.43 ms** | **78.2 MB** |
+
+*(Note: `jfk.wav` begins speaking at ~1.0 s, so `1203.8 ms` TTFW is **~200 ms** from speech onset to first word appearing on screen, updating every 80 ms with **< 4 ms** compute in C11.)*
+
 ## Layout
 
 - `include/tinyasr.h` — Public C11 API (compatible with `tinyasr` v10 ABI)

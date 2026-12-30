@@ -60,6 +60,13 @@ const char *tinyasr_session_lang(const tinyasr_session *s);
 void tinyasr_session_set_context(tinyasr_session *s, const char *title,
                                  const char *description, const char *caption,
                                  float score);
+/* tinyvoice Qwen4-inspired instant typing controls (100% optional, ABI-safe extension):
+ *   hop_ms > 0 (e.g. 80): enables DFlash2-style speculative lookahead emitting live words in `tail`
+ *     every hop_ms using a zero-copy read-only snapshot of the ring state, verified on each full chunk.
+ *   hop_ms == 0: disables speculative lookahead (standard full-chunk mode). */
+void tinyvoice_session_set_instant(tinyasr_session *s, uint32_t hop_ms);
+/* Skip running Zipformer2 encoder layers during sustained silence (saves battery/thermals on phone). */
+void tinyvoice_session_set_vad_skip(tinyasr_session *s, int enabled);
 void tinyasr_session_free(tinyasr_session *s);
 
 /* Full-context file transcription (bounded sliding window for long audio).

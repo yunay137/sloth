@@ -30,6 +30,8 @@ public final class TinyVoiceEngine {
         guard let s = tinyasr_session_new(m, lang, nil, beam, 0, &err, err.count) else {
             return false
         }
+        tinyvoice_session_set_instant(s, 80)
+        tinyvoice_session_set_vad_skip(s, 1)
         self.session = s
 
         let input = audioEngine.inputNode
@@ -38,7 +40,7 @@ public final class TinyVoiceEngine {
             return false
         }
 
-        input.installTap(onBus: 0, bufferSize: 1600, format: hwFormat) { [weak self] buf, _ in
+        input.installTap(onBus: 0, bufferSize: 1280, format: hwFormat) { [weak self] buf, _ in
             guard let self = self, let s = self.session else { return }
             let cap = AVAudioFrameCount(Double(buf.frameLength) * 16000.0 / hwFormat.sampleRate) + 16
             guard let outBuf = AVAudioPCMBuffer(pcmFormat: self.targetFormat, frameCapacity: cap) else { return }

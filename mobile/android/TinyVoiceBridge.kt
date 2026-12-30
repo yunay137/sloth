@@ -69,8 +69,8 @@ class TinyVoiceTranscriber(
         val session = nativeSessionNew(modelHandle, lang, 4)
         if (session == 0L) { recorder.release(); return }
 
-        val shortBuf = ShortArray(1600) // 100 ms chunks
-        val floatBuf = FloatArray(1600)
+        val shortBuf = ShortArray(1280) // 80 ms chunks for instant voice-to-type
+        val floatBuf = FloatArray(1280)
         recorder.startRecording()
         try {
             while (recording) {

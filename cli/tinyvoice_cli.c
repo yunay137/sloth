@@ -146,6 +146,8 @@ static void usage(const char *prog) {
         "backend: %s | api v%u\n\n"
         "Usage: %s --model <path.tzf> --lang <code> --audio <path.wav> [options]\n"
         "  --stream          Use real-time chunk streaming mode\n"
+        "  --instant <ms>    Enable DFlash2-style speculative live typing hop (e.g. 80)\n"
+        "  --no-vad-skip     Disable silence-chunk skipping\n"
         "  --beam <N>        Beam width for full-context pass (default: 4, 1=greedy)\n"
         "  --threads <N>     Worker threads (default: 1; use big-core count on phone)\n"
         "  --json            Print raw JSON events/words with timestamps\n"
@@ -157,7 +159,7 @@ int main(int argc, char **argv) {
     const char *model_path = NULL;
     const char *audio_path = NULL;
     const char *lang = "en";
-    int stream = 0, beam = 4, threads = 1, json_out = 0, bench = 0;
+    int stream = 0, beam = 4, threads = 1, json_out = 0, bench = 0, instant_ms = 0, vad_skip = 1;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--model") == 0 && i + 1 < argc) model_path = argv[++i];
@@ -166,6 +168,8 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--beam") == 0 && i + 1 < argc) beam = atoi(argv[++i]);
         else if (strcmp(argv[i], "--threads") == 0 && i + 1 < argc) threads = atoi(argv[++i]);
         else if (strcmp(argv[i], "--stream") == 0) stream = 1;
+        else if (strcmp(argv[i], "--instant") == 0 && i + 1 < argc) { stream = 1; instant_ms = atoi(argv[++i]); }
+        else if (strcmp(argv[i], "--no-vad-skip") == 0) vad_skip = 0;
         else if (strcmp(argv[i], "--json") == 0) json_out = 1;
         else if (strcmp(argv[i], "--bench") == 0) bench = 1;
         else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) { usage(argv[0]); return 0; }
@@ -192,14 +196,27 @@ int main(int argc, char **argv) {
     double audio_sec = (double)n_samples / 16000.0;
 
     double ti0 = now_sec();
+    double ttfw_ms = -1.0;
+    double hop_ms[4096];
+    int n_hops = 0;
     if (stream) {
         tinyasr_session *s = tinyasr_session_new(m, lang, now_sec, (uint32_t)beam, 0, err, sizeof(err));
         if (!s) { fprintf(stderr, "error: %s\n", err); free(pcm); tinyasr_free(m); return 1; }
-        const size_t step = 1600; /* 100 ms mic chunks */
+        if (instant_ms > 0) tinyvoice_session_set_instant(s, (uint32_t)instant_ms);
+        tinyvoice_session_set_vad_skip(s, vad_skip);
+        const size_t step = instant_ms > 0 ? (size_t)(instant_ms * 16) : 1600;
         for (size_t off = 0; off < n_samples; off += step) {
             size_t cnt = (off + step <= n_samples) ? step : (n_samples - off);
+            double th0 = now_sec();
             const char *ev = tinyasr_session_push(s, pcm + off, cnt);
-            if (json_out && ev && strcmp(ev, "[]") != 0) printf("%s\n", ev);
+            double hdt = (now_sec() - th0) * 1000.0;
+            if (n_hops < 4096) hop_ms[n_hops++] = hdt;
+            if (ev && strcmp(ev, "[]") != 0) {
+                if (ttfw_ms < 0.0 && strstr(ev, "\"text\":\"")) {
+                    ttfw_ms = ((double)(off + cnt) / 16.0) + hdt;
+                }
+                if (json_out) printf("%s\n", ev);
+            }
         }
         const char *fin = tinyasr_session_finish(s);
         if (json_out) printf("%s\n", fin ? fin : "[]");
@@ -224,12 +241,24 @@ int main(int argc, char **argv) {
     double rtfx = infer_sec > 1e-6 ? audio_sec / infer_sec : 0.0;
 
     if (bench) {
+        double p50 = 0.0, p95 = 0.0;
+        if (n_hops > 0) {
+            for (int i = 0; i < n_hops; i++)
+                for (int j = i + 1; j < n_hops; j++)
+                    if (hop_ms[j] < hop_ms[i]) { double t = hop_ms[i]; hop_ms[i] = hop_ms[j]; hop_ms[j] = t; }
+            p50 = hop_ms[n_hops / 2];
+            p95 = hop_ms[(n_hops * 95) / 100];
+        }
         fprintf(stderr,
-            "[tinyvoice] backend=%s threads=%d beam=%d mode=%s chunk=%ums\n"
-            "[tinyvoice] audio=%.2fs load=%.1fms infer=%.1fms RTFx=%.1fx peak_rss=%.1fMB\n",
-            tinyvoice_backend_name(), threads, beam, stream ? "stream" : "full",
+            "[tinyvoice] backend=%s threads=%d beam=%d mode=%s instant=%dms chunk=%ums\n"
+            "[tinyvoice] audio=%.2fs load=%.1fms infer=%.1fms RTFx=%.1fx peak_rss=%.1fMB",
+            tinyvoice_backend_name(), threads, beam, stream ? "stream" : "full", instant_ms,
             tinyasr_chunk_ms(m), audio_sec, load_ms, infer_sec * 1000.0,
             rtfx, (double)peak_rss_kb() / 1024.0);
+        if (stream) {
+            fprintf(stderr, " ttfw=%.1fms hop_p50=%.2fms hop_p95=%.2fms", ttfw_ms, p50, p95);
+        }
+        fputc('\n', stderr);
     }
 
     free(pcm);

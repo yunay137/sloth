@@ -7,6 +7,8 @@ pub fn main() fails { std.sys.IoError, std.Malformed } {
         let audio_path: str = ""
         let lang: str = "en"
         let beam: u64 = 4u64
+        let stream: bool = false
+        let instant_ms: u64 = 0u64
         let bench: bool = false
 
         let i: u64 = 0u64
@@ -16,11 +18,13 @@ pub fn main() fails { std.sys.IoError, std.Malformed } {
             else if a == "--audio" && i + 1u64 < args.len() { audio_path = args[i + 1u64]; i = i + 2u64 }
             else if a == "--lang" && i + 1u64 < args.len() { lang = args[i + 1u64]; i = i + 2u64 }
             else if a == "--beam" && i + 1u64 < args.len() { beam = std.num.parse_u64(args[i + 1u64]) ?? 4u64; i = i + 2u64 }
+            else if a == "--stream" { stream = true; i = i + 1u64 }
+            else if a == "--instant" && i + 1u64 < args.len() { stream = true; instant_ms = std.num.parse_u64(args[i + 1u64]) ?? 80u64; i = i + 2u64 }
             else if a == "--bench" { bench = true; i = i + 1u64 }
             else { i = i + 1u64 }
         }
         if model_path.is_empty() || audio_path.is_empty() {
-            std.sys.Stdio.eprintln("usage: blood_tinyvoice --model <path.tzf> --lang <code> --audio <path.wav> [--beam N] [--bench]")
+            std.sys.Stdio.eprintln("usage: blood_tinyvoice --model <path.tzf> --lang <code> --audio <path.wav> [--stream] [--instant MS] [--beam N] [--bench]")
             return
         }
 
@@ -35,19 +39,116 @@ pub fn main() fails { std.sys.IoError, std.Malformed } {
 
         let pcm: Vec<f32> = load_wav_16k(audio_path)?
         let audio_sec: f64 = pcm.len().to_f64() / 16000.0f64
-
         let ti0: u64 = std.perf.now_ns()
-        let (feats, nf) = m.fb.compute_frames(pcm.view_of())
-        let (enc, te) = encode_full(m, feats.view_of(), nf, lang_idx)
-        let toks: Vec<Token> = decode_beam(m, enc.view_of(), te, lang_idx, beam)
-        let text: str = tokens_to_text(m, toks.view_of())
+
+        let text: str = ""
+        let ttfw_ms: f64 = -1.0f64
+        let hop_ms: Vec<f64> = Vec.new<f64>()
+
+        if stream {
+            let st: StreamState = StreamState.new(m)
+            let vad: Vad = Vad.new(0.45f32, 0.25f32)
+            let (dctx, dout) = init_dec_state(m)
+            let open_toks: Vec<Token> = Vec.new<Token>()
+            let win: u64 = 2u64 * m.chunk + 13u64
+            let step: u64 = 2u64 * m.chunk
+            let hop_samples: u64 = if instant_ms > 0u64 { instant_ms * 16u64 } else { 1600u64 }
+            let hop_frames: u64 = if instant_ms > 0u64 { instant_ms / 10u64 } else { 10u64 }
+            if hop_frames < 4u64 { hop_frames = 4u64 }
+
+            let pad_pcm: Vec<f32> = copy_slice_f32(pcm.view_of(), 0u64, pcm.len())
+            for _ in 0u64..10240u64 { pad_pcm.push(0.0f32) }
+            let pv: [f32] = pad_pcm.view_of()
+
+            let chunks: u64 = 0u64
+            let last_spec_feat: u64 = 0u64
+            let sil_chunks: i32 = 0i32
+            let pos: u64 = 0u64
+            while pos < pv.len() {
+                let end: u64 = if pos + hop_samples <= pv.len() { pos + hop_samples } else { pv.len() }
+                let th0: u64 = std.perf.now_ns()
+                let is_fin: bool = end >= pv.len()
+                let _ = vad.process(pv[pos..end])
+                let nfeat: u64 = if is_fin { fbank_num_frames(end) } else { fbank_num_ready(end) }
+
+                while chunks * step + win <= nfeat {
+                    if !is_fin && !vad.in_speech && vad.sil_frames > 16i32 {
+                        sil_chunks = sil_chunks + 1i32
+                        if sil_chunks > 1i32 {
+                            chunks = chunks + 1u64
+                            continue
+                        }
+                    } else {
+                        sil_chunks = 0i32
+                    }
+                    let foff: u64 = chunks * step
+                    let fwin: Vec<f32> = m.fb.compute_range(pv[0u64..end], foff, foff + win)
+                    let (enc, te) = encode_chunk_stream(m, fwin.view_of(), win, lang_idx, mut st, true)
+                    let ntoks: Vec<Token> = decode_greedy_ctx(m, enc.view_of(), te, lang_idx, mut dctx, mut dout, (foff / 2u64).to_u32())
+                    if ntoks.len() > 0u64 {
+                        open_toks.append_move(move ntoks)
+                        if ttfw_ms < 0.0f64 {
+                            let hdt: f64 = (std.perf.now_ns() - th0).to_f64() * 1.0e-6f64
+                            ttfw_ms = end.to_f64() / 16.0f64 + hdt
+                        }
+                    }
+                    chunks = chunks + 1u64
+                    last_spec_feat = nfeat
+                }
+
+                if !is_fin && instant_ms > 0u64 && vad.in_speech {
+                    let start_f: u64 = chunks * step
+                    let avail: u64 = if nfeat > start_f { nfeat - start_f } else { 0u64 }
+                    if avail >= 20u64 && nfeat >= last_spec_feat + hop_frames {
+                        let cp: u64 = if avail < win { avail } else { win }
+                        let fpart: Vec<f32> = m.fb.compute_range(pv[0u64..end], start_f, start_f + cp)
+                        let fpad: Vec<f32> = Vec.filled<f32>(win * FBANK_BINS, 0.0f32)
+                        for r in 0u64..cp {
+                            for b in 0u64..FBANK_BINS { fpad[r * FBANK_BINS + b] = fpart[r * FBANK_BINS + b] }
+                        }
+                        for r in cp..win {
+                            for b in 0u64..FBANK_BINS { fpad[r * FBANK_BINS + b] = fpart[(cp - 1u64) * FBANK_BINS + b] }
+                        }
+                        let (enc, te) = encode_chunk_stream(m, fpad.view_of(), win, lang_idx, mut st, false)
+                        if te > 0u64 {
+                            let sctx: Vec<u32> = dctx.clone()
+                            let sout: Vec<f32> = dout.clone()
+                            let ttoks: Vec<Token> = decode_greedy_ctx(m, enc.view_of(), te, lang_idx, mut sctx, mut sout, (start_f / 2u64).to_u32())
+                            if ttoks.len() > 0u64 && ttfw_ms < 0.0f64 {
+                                let hdt: f64 = (std.perf.now_ns() - th0).to_f64() * 1.0e-6f64
+                                ttfw_ms = end.to_f64() / 16.0f64 + hdt
+                            }
+                        }
+                        last_spec_feat = nfeat
+                    }
+                }
+                hop_ms.push((std.perf.now_ns() - th0).to_f64() * 1.0e-6f64)
+                pos = end
+            }
+            text = tokens_to_text(m, open_toks.view_of())
+            if !text.is_empty() && !text.ends_with(".") && !text.ends_with("?") && !text.ends_with("!") {
+                text.push(".")
+            }
+        } else {
+            let (feats, nf) = m.fb.compute_frames(pcm.view_of())
+            let (enc, te) = encode_full(m, feats.view_of(), nf, lang_idx)
+            let toks: Vec<Token> = decode_beam(m, enc.view_of(), te, lang_idx, beam)
+            text = tokens_to_text(m, toks.view_of())
+        }
+
         let infer_ms: f64 = (std.perf.now_ns() - ti0).to_f64() * 1.0e-6f64
         let rtfx: f64 = if infer_ms > 0.001f64 { (audio_sec * 1000.0f64) / infer_ms } else { 0.0f64 }
-
         std.sys.Stdio.write_out("${text}\n")?
         if bench {
             let th: u64 = std.tasks.Tasks.width()
-            std.sys.Stdio.eprintln("[blood_tinyvoice] threads=${th} beam=${beam} audio=${audio_sec}s load=${load_ms}ms infer=${infer_ms}ms RTFx=${rtfx}x")
+            if stream && hop_ms.len() > 0u64 {
+                hop_ms.sort()
+                let p50: f64 = hop_ms[hop_ms.len() / 2u64]
+                let p95: f64 = hop_ms[(hop_ms.len() * 95u64) / 100u64]
+                std.sys.Stdio.eprintln("[blood_tinyvoice] threads=${th} mode=stream instant=${instant_ms}ms audio=${audio_sec}s load=${load_ms}ms infer=${infer_ms}ms RTFx=${rtfx}x ttfw=${ttfw_ms}ms hop_p50=${p50}ms hop_p95=${p95}ms")
+            } else {
+                std.sys.Stdio.eprintln("[blood_tinyvoice] threads=${th} beam=${beam} mode=full audio=${audio_sec}s load=${load_ms}ms infer=${infer_ms}ms RTFx=${rtfx}x")
+            }
         }
     }
 }

@@ -57,7 +57,7 @@ static void dec_advance(const tinyasr_models *m, tv_decoding *d, uint32_t id) {
     dec_compute_out(m, d);
 }
 
-static void dec_copy(const tinyasr_models *m, const tv_decoding *src, tv_decoding *dst) {
+void tv_dec_copy(const tinyasr_models *m, const tv_decoding *src, tv_decoding *dst) {
     dst->ctx_cap = src->ctx_cap;
     dst->ctx_len = src->ctx_len;
     dst->ctx = (uint32_t *)tv_malloc((size_t)src->ctx_cap * sizeof(uint32_t));
@@ -65,6 +65,10 @@ static void dec_copy(const tinyasr_models *m, const tv_decoding *src, tv_decodin
     dst->out = (float *)tv_malloc((size_t)m->joiner_dim * sizeof(float));
     memcpy(dst->out, src->out, (size_t)m->joiner_dim * sizeof(float));
     dst->lang = src->lang;
+}
+
+static void dec_copy(const tinyasr_models *m, const tv_decoding *src, tv_decoding *dst) {
+    tv_dec_copy(m, src, dst);
 }
 
 tv_token *tv_decode_greedy(const tinyasr_models *m, const float *enc, int te, int lang,
