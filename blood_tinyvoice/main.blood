@@ -1,0 +1,53 @@
+namespace blood_tinyvoice
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args: Vec<str> = std.os.args()
+        let model_path: str = ""
+        let audio_path: str = ""
+        let lang: str = "en"
+        let beam: u64 = 4u64
+        let bench: bool = false
+
+        let i: u64 = 0u64
+        while i < args.len() {
+            let a: str = args[i]
+            if a == "--model" && i + 1u64 < args.len() { model_path = args[i + 1u64]; i = i + 2u64 }
+            else if a == "--audio" && i + 1u64 < args.len() { audio_path = args[i + 1u64]; i = i + 2u64 }
+            else if a == "--lang" && i + 1u64 < args.len() { lang = args[i + 1u64]; i = i + 2u64 }
+            else if a == "--beam" && i + 1u64 < args.len() { beam = std.num.parse_u64(args[i + 1u64]) ?? 4u64; i = i + 2u64 }
+            else if a == "--bench" { bench = true; i = i + 1u64 }
+            else { i = i + 1u64 }
+        }
+        if model_path.is_empty() || audio_path.is_empty() {
+            std.sys.Stdio.eprintln("usage: blood_tinyvoice --model <path.tzf> --lang <code> --audio <path.wav> [--beam N] [--bench]")
+            return
+        }
+
+        let t0: u64 = std.perf.now_ns()
+        let m: Model = load_model_tzf(model_path)?
+        let load_ms: f64 = (std.perf.now_ns() - t0).to_f64() * 1.0e-6f64
+
+        let lang_idx: u64 = 0u64
+        for li in 0u64..m.lang_codes.len() {
+            if m.lang_codes[li] == lang { lang_idx = li }
+        }
+
+        let pcm: Vec<f32> = load_wav_16k(audio_path)?
+        let audio_sec: f64 = pcm.len().to_f64() / 16000.0f64
+
+        let ti0: u64 = std.perf.now_ns()
+        let (feats, nf) = m.fb.compute_frames(pcm.view_of())
+        let (enc, te) = encode_full(m, feats.view_of(), nf, lang_idx)
+        let toks: Vec<Token> = decode_beam(m, enc.view_of(), te, lang_idx, beam)
+        let text: str = tokens_to_text(m, toks.view_of())
+        let infer_ms: f64 = (std.perf.now_ns() - ti0).to_f64() * 1.0e-6f64
+        let rtfx: f64 = if infer_ms > 0.001f64 { (audio_sec * 1000.0f64) / infer_ms } else { 0.0f64 }
+
+        std.sys.Stdio.write_out("${text}\n")?
+        if bench {
+            let th: u64 = std.tasks.Tasks.width()
+            std.sys.Stdio.eprintln("[blood_tinyvoice] threads=${th} beam=${beam} audio=${audio_sec}s load=${load_ms}ms infer=${infer_ms}ms RTFx=${rtfx}x")
+        }
+    }
+}

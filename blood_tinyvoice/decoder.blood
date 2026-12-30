@@ -1,0 +1,237 @@
+namespace blood_tinyvoice
+
+pub struct Token {
+    pub id: u32,
+    pub frame: u32,
+    pub logp: f32,
+}
+
+struct Hyp {
+    toks: Vec<Token>,
+    ctx: Vec<u32>,
+    dec_out: Vec<f32>,
+    logp: f32,
+    pending: bool,
+}
+
+fn dec_compute_out(m: Model, ctx: [u32], mut out: [f32]) {
+    let c: u64 = m.context
+    let d: u64 = m.dec_dim
+    let rows: Vec<f32> = Vec.filled<f32>(c * d, 0.0f32)
+    let cl: u64 = ctx.len()
+    for i in 0u64..c {
+        let tok: u64 = ctx[cl - c + i].to_u64()
+        let doff: u64 = i * d
+        if tok < m.dec_emb_vocab {
+            if m.dec_emb_is_i8 {
+                let sc: f32 = m.dec_emb_s[tok]
+                let qoff: u64 = tok * d
+                for k in 0u64..d {
+                    rows[doff + k] = m.dec_emb_q[qoff + k].to_i8().to_f32() * sc
+                }
+            } else {
+                let foff: u64 = tok * d
+                for k in 0u64..d { rows[doff + k] = m.dec_emb_f32[foff + k] }
+            }
+        }
+    }
+    let y: Vec<f32> = Vec.filled<f32>(d, 0.0f32)
+    let ng: u64 = d / 4u64
+    let wp: [f32] = m.dec_conv_packed.view_of()
+    for g in 0u64..ng {
+        let a0: f32 = 0.0f32; let a1: f32 = 0.0f32; let a2: f32 = 0.0f32; let a3: f32 = 0.0f32
+        for k in 0u64..c {
+            let roff: u64 = k * d + g * 4u64
+            let woff: u64 = (g * c + k) * 16u64
+            for i in 0u64..4u64 {
+                let rv: f32 = rows[roff + i]
+                a0 = a0 + wp[woff + i * 4u64 + 0u64] * rv
+                a1 = a1 + wp[woff + i * 4u64 + 1u64] * rv
+                a2 = a2 + wp[woff + i * 4u64 + 2u64] * rv
+                a3 = a3 + wp[woff + i * 4u64 + 3u64] * rv
+            }
+        }
+        y[g * 4u64 + 0u64] = if a0 > 0.0f32 { a0 } else { 0.0f32 }
+        y[g * 4u64 + 1u64] = if a1 > 0.0f32 { a1 } else { 0.0f32 }
+        y[g * 4u64 + 2u64] = if a2 > 0.0f32 { a2 } else { 0.0f32 }
+        y[g * 4u64 + 3u64] = if a3 > 0.0f32 { a3 } else { 0.0f32 }
+    }
+    linear_apply_st(m.joiner_dec, y.view_of(), 1u64, mut out)
+}
+
+pub fn decode_greedy(m: Model, enc: [f32], te: u64, lang: u64) -> Vec<Token> needs { std.tasks.Tasks } {
+    let toks: Vec<Token> = Vec.new<Token>()
+    if te == 0u64 { return toks }
+    let jd: u64 = m.joiner_dim
+    let jl: view JoinerLang = m.joiner_langs[lang]
+    let vn: u64 = jl.ids.len()
+
+    let ep: Vec<f32> = Vec.filled<f32>(te * jd, 0.0f32)
+    linear_apply(m.joiner_enc, enc, te, mut ep.slice_mut(0u64, te * jd))
+
+    let ctx: Vec<u32> = Vec.filled<u32>(m.context, 0u32)
+    let dec_out: Vec<f32> = Vec.filled<f32>(jd, 0.0f32)
+    dec_compute_out(m, ctx.view_of(), mut dec_out.slice_mut(0u64, jd))
+
+    let h: Vec<f32> = Vec.filled<f32>(jd, 0.0f32)
+    let logit: Vec<f32> = Vec.filled<f32>(vn, 0.0f32)
+    for i in 0u64..te {
+        let eoff: u64 = i * jd
+        for _ in 0u64..3u64 {
+            for c in 0u64..jd { h[c] = tanh_f32(ep[eoff + c] + dec_out[c]) }
+            linear_apply_st(jl.out, h.view_of(), 1u64, mut logit.slice_mut(0u64, vn))
+            let best: u64 = 0u64
+            let mx: f32 = logit[0u64]
+            for k in 1u64..vn {
+                if logit[k] > mx { mx = logit[k]; best = k }
+            }
+            let id: u32 = jl.ids[best]
+            if id == 0u32 { break }
+            let lse: f32 = log_sum_exp(logit.view_of(), mx)
+            toks.push(Token { id, frame: i.to_u32(), logp: mx - lse })
+            ctx.push(id)
+            dec_compute_out(m, ctx.view_of(), mut dec_out.slice_mut(0u64, jd))
+        }
+    }
+    toks
+}
+
+fn same_toks(a: [Token], b: [Token]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() {
+        if a[i].id != b[i].id { return false }
+    }
+    true
+}
+
+pub fn decode_beam(m: Model, enc: [f32], te: u64, lang: u64, beam: u64) -> Vec<Token> needs { std.tasks.Tasks } {
+    if beam <= 1u64 { return decode_greedy(m, enc, te, lang) }
+    if te == 0u64 { return Vec.new<Token>() }
+    let jd: u64 = m.joiner_dim
+    let jl: view JoinerLang = m.joiner_langs[lang]
+    let vn: u64 = jl.ids.len()
+
+    let ep: Vec<f32> = Vec.filled<f32>(te * jd, 0.0f32)
+    linear_apply(m.joiner_enc, enc, te, mut ep.slice_mut(0u64, te * jd))
+
+    let start_ctx: Vec<u32> = Vec.filled<u32>(m.context, 0u32)
+    let start_out: Vec<f32> = Vec.filled<f32>(jd, 0.0f32)
+    dec_compute_out(m, start_ctx.view_of(), mut start_out.slice_mut(0u64, jd))
+
+    let hyps: Vec<Hyp> = Vec.new<Hyp>()
+    hyps.push(Hyp { toks: Vec.new<Token>(), ctx: start_ctx, dec_out: start_out, logp: 0.0f32, pending: false })
+
+    let hrows: Vec<f32> = Vec.filled<f32>(beam * jd, 0.0f32)
+    let logits: Vec<f32> = Vec.filled<f32>(beam * vn, 0.0f32)
+
+    for i in 0u64..te {
+        let nh: u64 = hyps.len()
+        let eoff: u64 = i * jd
+        for hi in 0u64..nh {
+            let hoff: u64 = hi * jd
+            let dv: [f32] = hyps[hi].dec_out.view_of()
+            for c in 0u64..jd { hrows[hoff + c] = tanh_f32(ep[eoff + c] + dv[c]) }
+        }
+        linear_apply_st(jl.out, hrows[0u64..nh * jd], nh, mut logits.slice_mut(0u64, nh * vn))
+
+        let c_sc: Vec<f32> = Vec.new<f32>()
+        let c_hi: Vec<u64> = Vec.new<u64>()
+        let c_k: Vec<u64> = Vec.new<u64>()
+        let c_lp: Vec<f32> = Vec.new<f32>()
+        for hi in 0u64..nh {
+            let loff: u64 = hi * vn
+            let lg: [f32] = logits[loff..loff + vn]
+            let mx: f32 = lg[0u64]
+            for k in 1u64..vn { if lg[k] > mx { mx = lg[k] } }
+            let lse: f32 = log_sum_exp(lg, mx)
+            let base_lp: f32 = hyps[hi].logp
+            for k in 0u64..vn {
+                let lp: f32 = lg[k] - lse
+                let sc: f32 = base_lp + lp
+                let nc: u64 = c_sc.len()
+                if nc < beam || sc > c_sc[nc - 1u64] {
+                    let pos: u64 = nc
+                    while pos > 0u64 && sc > c_sc[pos - 1u64] { pos = pos - 1u64 }
+                    if nc < beam {
+                        c_sc.push(0.0f32); c_hi.push(0u64); c_k.push(0u64); c_lp.push(0.0f32)
+                    }
+                    let j: u64 = c_sc.len() - 1u64
+                    while j > pos {
+                        c_sc[j] = c_sc[j - 1u64]; c_hi[j] = c_hi[j - 1u64]
+                        c_k[j] = c_k[j - 1u64]; c_lp[j] = c_lp[j - 1u64]
+                        j = j - 1u64
+                    }
+                    c_sc[pos] = sc; c_hi[pos] = hi; c_k[pos] = k; c_lp[pos] = lp
+                }
+            }
+        }
+
+        let next: Vec<Hyp> = Vec.new<Hyp>()
+        for ci in 0u64..c_sc.len() {
+            let src_i: u64 = c_hi[ci]
+            let id: u32 = jl.ids[c_k[ci]]
+            let tks: Vec<Token> = hyps[src_i].toks.clone()
+            if id != 0u32 { tks.push(Token { id, frame: i.to_u32(), logp: c_lp[ci] }) }
+            let sc: f32 = c_sc[ci]
+            let merged: bool = false
+            for ni in 0u64..next.len() {
+                if same_toks(next[ni].toks.view_of(), tks.view_of()) {
+                    let a: f32 = if next[ni].logp > sc { next[ni].logp } else { sc }
+                    let bb: f32 = if next[ni].logp < sc { next[ni].logp } else { sc }
+                    next[ni].logp = a + ln_f32(1.0f32 + exp_f32(bb - a))
+                    merged = true
+                    break
+                }
+            }
+            if !merged {
+                let nctx: Vec<u32> = hyps[src_i].ctx.clone()
+                let ndec: Vec<f32> = hyps[src_i].dec_out.clone()
+                if id != 0u32 { nctx.push(id) }
+                next.push(Hyp { toks: move tks, ctx: move nctx, dec_out: move ndec, logp: sc, pending: id != 0u32 })
+            }
+        }
+        for ni in 0u64..next.len() {
+            if next[ni].pending {
+                let nctx_v: [u32] = next[ni].ctx.view_of()
+                let ndec_mut: [f32] = next[ni].dec_out.slice_mut(0u64, jd)
+                dec_compute_out(m, nctx_v, mut ndec_mut)
+                next[ni].pending = false
+            }
+        }
+        hyps = move next
+    }
+
+    let best: u64 = 0u64
+    for hi in 1u64..hyps.len() {
+        if hyps[hi].logp > hyps[best].logp { best = hi }
+    }
+    hyps[best].toks.clone()
+}
+
+pub fn tokens_to_text(m: Model, toks: [Token]) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let first: bool = true
+    let cap_next: bool = true
+    for i in 0u64..toks.len() {
+        let tid: u64 = toks[i].id.to_u64()
+        if tid == 12u64 || tid >= m.pieces.len() { continue }
+        let p: str = m.pieces[tid]
+        let pb: [u8] = p
+        let starts: bool = pb.len() >= 3u64 && pb[0] == 0xe2u8 && pb[1] == 0x96u8 && pb[2] == 0x81u8
+        let clean: [u8] = if starts { pb[3u64..pb.len()] } else { pb }
+        if clean.len() == 0u64 { continue }
+        if starts && !first {
+            out.push_byte(32u8)
+        }
+        if cap_next && clean[0] >= 97u8 && clean[0] <= 122u8 {
+            out.push_byte(clean[0] - 32u8)
+            if clean.len() > 1u64 { out.push_bytes(clean[1u64..clean.len()]) }
+        } else {
+            out.push_bytes(clean)
+        }
+        let last_b: u8 = clean[clean.len() - 1u64]
+        cap_next = last_b == 46u8 || last_b == 63u8 || last_b == 33u8
+        first = false
+    }
+    out.to_str() ?? ""
+}

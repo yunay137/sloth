@@ -4,9 +4,11 @@
 *.dylib
 *.dll
 tinyvoice
+blood_tinyvoice_bin
 test_kernels
 *.tzf
 *.tzf.gz
 *.wav
 mobile/android/build_arm64/
 mobile/ios/build/
+blood_tinyvoice/.blood/

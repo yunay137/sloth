@@ -1,0 +1,422 @@
+namespace blood_tinyvoice
+
+fn apply_bias_norm(bn: BiasNorm, mut x: [f32], rows: u64) {
+    let d: u64 = bn.dim
+    let inv_d: f32 = 1.0f32 / d.to_f32()
+    let bv: [f32] = bn.bias.view_of()
+    for r in 0u64..rows {
+        let off: u64 = r * d
+        let ms: f32 = sum_diff_sq(x[off..off + d], bv) * inv_d
+        let s: f32 = bn.scale / std.f32.sqrt(ms + 1.0e-12f32)
+        for c in 0u64..d {
+            x[off + c] = x[off + c] * s
+        }
+    }
+}
+
+fn apply_bypass(orig: [f32], mut x: [f32], scale: [f32], rows: u64, d: u64) {
+    for r in 0u64..rows {
+        let off: u64 = r * d
+        for c in 0u64..d {
+            let o: f32 = orig[off + c]
+            x[off + c] = o + (x[off + c] - o) * scale[c]
+        }
+    }
+}
+
+fn rel_pe_row(v: f32, dim: u64, mut out: [f32]) {
+    let cl: f32 = std.f32.sqrt(dim.to_f32())
+    let sgn: f32 = if v > 0.0f32 { 1.0f32 } else if v < 0.0f32 { -1.0f32 } else { 0.0f32 }
+    let av: f32 = std.f32.abs(v)
+    let xc: f32 = cl * sgn * (ln_f32(av + cl) - ln_f32(cl))
+    let ls: f32 = dim.to_f32() / (2.0f32 * PI_F32)
+    let a: f32 = atan_f32(xc / ls)
+    for f in 0u64..(dim / 2u64) {
+        let ang: f32 = a * (f + 1u64).to_f32()
+        out[2u64 * f] = cos_f32(ang)
+        out[2u64 * f + 1u64] = sin_f32(ang)
+    }
+    out[dim - 1u64] = 1.0f32
+}
+
+fn downsample_seq(x: [f32], t: u64, d: u64, w: [f32], ds: u64) -> (Vec<f32>, u64) {
+    let dt: u64 = (t + ds - 1u64) / ds
+    let out: Vec<f32> = Vec.filled<f32>(dt * d, 0.0f32)
+    for i in 0u64..dt {
+        let ooff: u64 = i * d
+        for k in 0u64..ds {
+            let s: u64 = i * ds + k
+            if s >= t { s = t - 1u64 }
+            let xoff: u64 = s * d
+            let wk: f32 = w[k]
+            for c in 0u64..d {
+                out[ooff + c] = out[ooff + c] + wk * x[xoff + c]
+            }
+        }
+    }
+    (out, dt)
+}
+
+fn conv3_im2col(x: [f32], t: u64, f: u64, cin: u64, lin: Linear, st: u64, sf: u64, pf: u64, pad: u64) -> (Vec<f32>, u64, u64) needs { std.tasks.Tasks } {
+    let to: u64 = (t - 3u64) / st + 1u64
+    let fo: u64 = (f + 2u64 * pf - 3u64) / sf + 1u64
+    let n: u64 = lin.rows
+    let kk: u64 = 9u64 * cin
+    let tb: u64 = (65536u64) / (fo * kk)
+    if tb < 1u64 { tb = 1u64 }
+    if tb > 32u64 { tb = 32u64 }
+    let y: Vec<f32> = Vec.filled<f32>((to + 2u64 * pad) * fo * n, 0.0f32)
+    let y_mid: [f32] = y.slice_mut(pad * fo * n, (pad + to) * fo * n)
+    let chunk_y: u64 = tb * fo * n
+    std.tasks.par_for_chunks_mut(mut y_mid, chunk_y) { blk, mut yo =>
+        let i0: u64 = blk * tb
+        let nb: u64 = yo.len() / (fo * n)
+        let col: Vec<f32> = Vec.filled<f32>(nb * fo * kk, 0.0f32)
+        for ii in 0u64..nb {
+            let i: u64 = i0 + ii
+            for j in 0u64..fo {
+                let roff: u64 = (ii * fo + j) * kk
+                for a in 0u64..3u64 {
+                    for bb in 0u64..3u64 {
+                        let tt: u64 = i * st + a
+                        let ff: i64 = (j * sf + bb).to_i64() - pf.to_i64()
+                        if ff >= 0i64 && ff < f.to_i64() {
+                            let soff: u64 = (tt * f + ff.to_u64()) * cin
+                            let doff: u64 = roff + (a * 3u64 + bb) * cin
+                            for ci in 0u64..cin {
+                                col[doff + ci] = x[soff + ci]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        linear_apply_st(lin, col.view_of(), nb * fo, mut yo)
+        swoosh_r(mut yo)
+    }
+    (y, to, fo)
+}
+
+fn run_convnext(emb: Embed, rows: [f32], t_in: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let t: u64 = t_in - 6u64
+    let row_len: u64 = 19u64 * 128u64
+    let out: Vec<f32> = Vec.filled<f32>(t * row_len, 0.0f32)
+    let tb: u64 = 4u64
+    let chunk_y: u64 = tb * row_len
+    std.tasks.par_for_chunks_mut(mut out.slice_mut(0u64, t * row_len), chunk_y) { blk, mut zb =>
+        let i0: u64 = blk * tb
+        let nb: u64 = zb.len() / row_len
+        let y: Vec<f32> = Vec.filled<f32>(nb * row_len, 0.0f32)
+        for ii in 0u64..nb {
+            let i: u64 = i0 + ii
+            for f in 0u64..19u64 {
+                let aoff: u64 = ii * row_len + f * 128u64
+                for c in 0u64..128u64 { y[aoff + c] = emb.dw_b[c] }
+                let df0: u64 = if f < 3u64 { 3u64 - f } else { 0u64 }
+                let df1: u64 = if 22u64 - f < 7u64 { 22u64 - f } else { 7u64 }
+                for dt in 0u64..7u64 {
+                    for df in df0..df1 {
+                        let ff: u64 = f + df - 3u64
+                        let woff: u64 = (dt * 7u64 + df) * 128u64
+                        let xoff: u64 = (i + dt) * row_len + ff * 128u64
+                        for c in 0u64..128u64 {
+                            y[aoff + c] = y[aoff + c] + emb.dw_w[woff + c] * rows[xoff + c]
+                        }
+                    }
+                }
+            }
+        }
+        let n_pix: u64 = nb * 19u64
+        let hid: u64 = emb.pw1.rows
+        let h: Vec<f32> = Vec.filled<f32>(n_pix * hid, 0.0f32)
+        linear_apply_st(emb.pw1, y.view_of(), n_pix, mut h.slice_mut(0u64, n_pix * hid))
+        swoosh_l(mut h.slice_mut(0u64, n_pix * hid))
+        linear_apply_st(emb.pw2, h.view_of(), n_pix, mut zb)
+        let roff: u64 = (3u64 + i0) * row_len
+        for k in 0u64..(nb * row_len) {
+            zb[k] = zb[k] + rows[roff + k]
+        }
+    }
+    out
+}
+
+fn ff_add_to(ff: FeedForward, mut x: [f32], t: u64, d: u64) needs { std.tasks.Tasks } {
+    let hid: u64 = ff.inp.rows
+    let h: Vec<f32> = Vec.filled<f32>(t * hid, 0.0f32)
+    let o: Vec<f32> = Vec.filled<f32>(t * d, 0.0f32)
+    linear_apply(ff.inp, x, t, mut h.slice_mut(0u64, t * hid))
+    swoosh_l(mut h.slice_mut(0u64, t * hid))
+    linear_apply(ff.out, h.view_of(), t, mut o.slice_mut(0u64, t * d))
+    for i in 0u64..(t * d) { x[i] = x[i] + o[i] }
+}
+
+fn weighted_sum(wts: [f32], heads: u64, t: u64, tk: u64, v: [f32], hd: u64) -> Vec<f32> {
+    let vd: u64 = heads * hd
+    let out: Vec<f32> = Vec.filled<f32>(t * vd, 0.0f32)
+    for hh in 0u64..heads {
+        let woff: u64 = hh * t * tk
+        for i in 0u64..t {
+            let ooff: u64 = i * vd + hh * hd
+            let wr_off: u64 = woff + i * tk
+            for j in 0u64..tk {
+                let wt: f32 = wts[wr_off + j]
+                let voff: u64 = j * vd + hh * hd
+                for c in 0u64..hd {
+                    out[ooff + c] = out[ooff + c] + wt * v[voff + c]
+                }
+            }
+        }
+    }
+    out
+}
+
+fn attn_weights_apply(aw: AttnWeights, x: [f32], t: u64, pe: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let h: u64 = aw.heads
+    let qd: u64 = aw.qd
+    let pd: u64 = aw.pd
+    let qdim: u64 = h * qd
+    let w: u64 = 2u64 * qdim + h * pd
+    let tk: u64 = t
+    let np: u64 = 2u64 * t - 1u64
+
+    let y: Vec<f32> = Vec.filled<f32>(t * w, 0.0f32)
+    linear_apply(aw.in_proj, x, t, mut y.slice_mut(0u64, t * w))
+    let p: Vec<f32> = Vec.filled<f32>(np * h * pd, 0.0f32)
+    linear_apply(aw.pos, pe, np, mut p.slice_mut(0u64, np * h * pd))
+
+    let out: Vec<f32> = Vec.filled<f32>(h * t * tk, 0.0f32)
+    let yv: [f32] = y.view_of()
+    let pv: [f32] = p.view_of()
+    let chunk_h: u64 = t * tk
+    std.tasks.par_for_chunks_mut(mut out.slice_mut(0u64, h * t * tk), chunk_h) { hh, mut oh =>
+        let pt: Vec<f32> = Vec.filled<f32>(pd * np, 0.0f32)
+        for n in 0u64..np {
+            for cc in 0u64..pd {
+                pt[cc * np + n] = pv[n * h * pd + hh * pd + cc]
+            }
+        }
+        for i in 0u64..t {
+            let qoff: u64 = i * w + hh * qd
+            let roff: u64 = i * tk
+            for j in 0u64..tk {
+                let koff: u64 = j * w + qdim + hh * qd
+                oh[roff + j] = dot_f32(yv[qoff..qoff + qd], yv[koff..koff + qd], qd)
+            }
+            let n0: u64 = t - 1u64 - i
+            for cc in 0u64..pd {
+                let pq: f32 = yv[i * w + 2u64 * qdim + hh * pd + cc]
+                let poff: u64 = cc * np + n0
+                for j in 0u64..tk {
+                    oh[roff + j] = oh[roff + j] + pq * pt[poff + j]
+                }
+            }
+            softmax_inplace(mut oh[roff..roff + tk])
+        }
+    }
+    out
+}
+
+fn nonlin_add_to(na: NonlinAttn, mut x: [f32], t: u64, d: u64, wts: [f32]) needs { std.tasks.Tasks } {
+    let hid: u64 = na.hid
+    let z: Vec<f32> = Vec.filled<f32>(t * 3u64 * hid, 0.0f32)
+    linear_apply(na.inp, x, t, mut z.slice_mut(0u64, t * 3u64 * hid))
+    let xs: Vec<f32> = Vec.filled<f32>(t * hid, 0.0f32)
+    for i in 0u64..t {
+        let zoff: u64 = i * 3u64 * hid
+        let xoff: u64 = i * hid
+        for c in 0u64..hid {
+            xs[xoff + c] = z[zoff + hid + c] * tanh_f32(z[zoff + c])
+        }
+    }
+    let o: Vec<f32> = weighted_sum(wts, 1u64, t, t, xs.view_of(), hid)
+    for i in 0u64..t {
+        let zoff: u64 = i * 3u64 * hid + 2u64 * hid
+        let ooff: u64 = i * hid
+        for c in 0u64..hid { o[ooff + c] = o[ooff + c] * z[zoff + c] }
+    }
+    let y: Vec<f32> = Vec.filled<f32>(t * d, 0.0f32)
+    linear_apply(na.out, o.view_of(), t, mut y.slice_mut(0u64, t * d))
+    for i in 0u64..(t * d) { x[i] = x[i] + y[i] }
+}
+
+fn self_attn_add_to(sa: SelfAttn, mut x: [f32], t: u64, d: u64, wts: [f32]) needs { std.tasks.Tasks } {
+    let vd: u64 = sa.inp.rows
+    let hd: u64 = vd / sa.heads
+    let v: Vec<f32> = Vec.filled<f32>(t * vd, 0.0f32)
+    linear_apply(sa.inp, x, t, mut v.slice_mut(0u64, t * vd))
+    let o: Vec<f32> = weighted_sum(wts, sa.heads, t, t, v.view_of(), hd)
+    let y: Vec<f32> = Vec.filled<f32>(t * d, 0.0f32)
+    linear_apply(sa.out, o.view_of(), t, mut y.slice_mut(0u64, t * d))
+    for i in 0u64..(t * d) { x[i] = x[i] + y[i] }
+}
+
+fn conv_add_to(cm: ConvMod, mut x: [f32], t: u64) needs { std.tasks.Tasks } {
+    let d: u64 = cm.dim
+    let k: u64 = cm.kernel
+    let lp: u64 = k / 2u64
+    let half: u64 = cm.half
+    let z: Vec<f32> = Vec.filled<f32>(t * 2u64 * d, 0.0f32)
+    linear_apply(cm.inp, x, t, mut z.slice_mut(0u64, t * 2u64 * d))
+
+    let g: Vec<f32> = Vec.filled<f32>(t * d, 0.0f32)
+    for i in 0u64..t {
+        let zoff: u64 = i * 2u64 * d
+        let goff: u64 = i * d
+        for c in 0u64..d { g[goff + c] = z[zoff + c] * sigmoid_f32(z[zoff + d + c]) }
+    }
+    let gv: [f32] = g.view_of()
+    let yo: Vec<f32> = Vec.filled<f32>(t * d, 0.0f32)
+    let tb: u64 = 32u64
+    std.tasks.par_for_chunks_mut(mut yo.slice_mut(0u64, t * d), tb * d) { blk, mut yb =>
+        let i0: u64 = blk * tb
+        let nb: u64 = yb.len() / d
+        let bb: Vec<f32> = Vec.filled<f32>(d, 0.0f32)
+        for ii in 0u64..nb {
+            let i: u64 = i0 + ii
+            let aoff: u64 = ii * d
+            for c in 0u64..d { yb[aoff + c] = cm.causal_b[c] }
+            for u in 0u64..half {
+                let src_t: i64 = i.to_i64() + u.to_i64() - lp.to_i64()
+                if src_t >= 0i64 && src_t < t.to_i64() {
+                    let cwo: u64 = u * d
+                    let go: u64 = src_t.to_u64() * d
+                    for c in 0u64..d { yb[aoff + c] = yb[aoff + c] + cm.causal_w[cwo + c] * gv[go + c] }
+                }
+            }
+            for c in 0u64..d { bb[c] = cm.chunk_b[c] }
+            let u0: u64 = if lp > i { lp - i } else { 0u64 }
+            let u1: u64 = if k < t + lp - i { k } else { t + lp - i }
+            for u in u0..u1 {
+                let kwo: u64 = u * d
+                let go: u64 = (i + u - lp) * d
+                for c in 0u64..d { bb[c] = bb[c] + cm.chunk_w[kwo + c] * gv[go + c] }
+            }
+            let has_l: bool = t < k || i < k
+            let has_r: bool = t < k || i >= t - k
+            let li: u64 = i
+            if has_l && has_r {
+                let ri: u64 = if t < k { k - t + i } else { i - (t - k) }
+                let lo: u64 = li * d
+                let ro: u64 = (k + ri) * d
+                for c in 0u64..d { yb[aoff + c] = yb[aoff + c] + bb[c] * (1.0f32 + cm.scale[lo + c] + cm.scale[ro + c]) }
+            } else if has_l {
+                let lo: u64 = li * d
+                for c in 0u64..d { yb[aoff + c] = yb[aoff + c] + bb[c] * (1.0f32 + cm.scale[lo + c]) }
+            } else if has_r {
+                let ri: u64 = if t < k { k - t + i } else { i - (t - k) }
+                let ro: u64 = (k + ri) * d
+                for c in 0u64..d { yb[aoff + c] = yb[aoff + c] + bb[c] * (1.0f32 + cm.scale[ro + c]) }
+            } else {
+                for c in 0u64..d { yb[aoff + c] = yb[aoff + c] + bb[c] }
+            }
+        }
+    }
+    swoosh_r(mut yo.slice_mut(0u64, t * d))
+    let y: Vec<f32> = Vec.filled<f32>(t * d, 0.0f32)
+    linear_apply(cm.out, yo.view_of(), t, mut y.slice_mut(0u64, t * d))
+    for i in 0u64..(t * d) { x[i] = x[i] + y[i] }
+}
+
+fn run_stack_layers(st: Stack, mut x: [f32], t: u64, pos_dim: u64) needs { std.tasks.Tasks } {
+    let d: u64 = st.dim
+    let np: u64 = 2u64 * t - 1u64
+    let pe: Vec<f32> = Vec.filled<f32>(np * pos_dim, 0.0f32)
+    for i in 0u64..np {
+        rel_pe_row((i.to_i64() - (t - 1u64).to_i64()).to_f32(), pos_dim, mut pe.slice_mut(i * pos_dim, (i + 1u64) * pos_dim))
+    }
+    let orig: Vec<f32> = Vec.filled<f32>(t * d, 0.0f32)
+    for l in 0u64..st.layers.len() {
+        let ly: view Layer = st.layers[l]
+        for k in 0u64..(t * d) { orig[k] = x[k] }
+        let wts: Vec<f32> = attn_weights_apply(ly.attn, x, t, pe.view_of())
+        ff_add_to(ly.ff1, mut x, t, d)
+        nonlin_add_to(ly.nonlin, mut x, t, d, wts.view_of())
+        self_attn_add_to(ly.sa1, mut x, t, d, wts.view_of())
+        conv_add_to(ly.conv1, mut x, t)
+        ff_add_to(ly.ff2, mut x, t, d)
+        apply_bypass(orig.view_of(), mut x, ly.bypass_mid.view_of(), t, d)
+        self_attn_add_to(ly.sa2, mut x, t, d, wts.view_of())
+        conv_add_to(ly.conv2, mut x, t)
+        ff_add_to(ly.ff3, mut x, t, d)
+        apply_bias_norm(ly.norm, mut x, t)
+        apply_bypass(orig.view_of(), mut x, ly.bypass.view_of(), t, d)
+    }
+}
+
+pub fn encode_full(m: Model, feats: [f32], t: u64, lang: u64) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
+    let (x0, t0, f0) = conv3_im2col(feats, t, 80u64, 1u64, m.embed.c0, 1u64, 1u64, 1u64, 0u64)
+    let (x1, t1, f1) = conv3_im2col(x0.view_of(), t0, f0, 8u64, m.embed.c1, 2u64, 2u64, 0u64, 0u64)
+    let (rows, tc, _) = conv3_im2col(x1.view_of(), t1, f1, 32u64, m.embed.c2, 1u64, 2u64, 0u64, 3u64)
+    let cn: Vec<f32> = run_convnext(m.embed, rows.view_of(), tc + 6u64)
+    let cur: Vec<f32> = Vec.filled<f32>(tc * m.d0, 0.0f32)
+    linear_apply(m.embed.out, cn.view_of(), tc, mut cur.slice_mut(0u64, tc * m.d0))
+    apply_bias_norm(m.embed.norm, mut cur.slice_mut(0u64, tc * m.d0), tc)
+    let lv: [f32] = m.lang_vec[lang].view_of()
+    for i in 0u64..tc {
+        let off: u64 = i * m.d0
+        for c in 0u64..m.d0 { cur[off + c] = cur[off + c] + lv[c] }
+    }
+
+    let outs: Vec<Vec<f32>> = Vec.with_capacity<Vec<f32>>(m.stacks.len())
+    let cd: u64 = m.stacks[0].dim
+    for s in 0u64..m.stacks.len() {
+        let st: view Stack = m.stacks[s]
+        if st.dim != cd {
+            let y: Vec<f32> = Vec.filled<f32>(tc * st.dim, 0.0f32)
+            let cp: u64 = if st.dim < cd { st.dim } else { cd }
+            for i in 0u64..tc {
+                for c in 0u64..cp { y[i * st.dim + c] = cur[i * cd + c] }
+            }
+            cur = move y
+            cd = st.dim
+        }
+        if st.ds == 1u64 {
+            run_stack_layers(st, mut cur.slice_mut(0u64, tc * st.dim), tc, m.pos_dim)
+        } else {
+            let (dy, dt) = downsample_seq(cur.view_of(), tc, st.dim, st.down.view_of(), st.ds)
+            run_stack_layers(st, mut dy.slice_mut(0u64, dt * st.dim), dt, m.pos_dim)
+            let up: Vec<f32> = Vec.filled<f32>(tc * st.dim, 0.0f32)
+            for i in 0u64..tc {
+                let src_off: u64 = (i / st.ds) * st.dim
+                let dst_off: u64 = i * st.dim
+                for c in 0u64..st.dim { up[dst_off + c] = dy[src_off + c] }
+            }
+            apply_bypass(cur.view_of(), mut up.slice_mut(0u64, tc * st.dim), st.combine.view_of(), tc, st.dim)
+            cur = move up
+        }
+        let saved: Vec<f32> = copy_slice_f32(cur.view_of(), 0u64, cur.len())
+        outs.push(move saved)
+    }
+
+    let last: u64 = m.stacks.len() - 1u64
+    let ps: Vec<u64> = Vec.new<u64>()
+    let pa: Vec<u64> = Vec.new<u64>()
+    let pb: Vec<u64> = Vec.new<u64>()
+    ps.push(last); pa.push(0u64); pb.push(m.stacks[last].dim)
+    let od: u64 = m.stacks[last].dim
+    let ii: u64 = last
+    while ii > 0u64 {
+        ii = ii - 1u64
+        let sd: u64 = m.stacks[ii].dim
+        if sd > od {
+            ps.push(ii); pa.push(od); pb.push(sd)
+            od = sd
+        }
+    }
+    let full: Vec<f32> = Vec.filled<f32>(tc * od, 0.0f32)
+    for i in 0u64..tc {
+        let o: u64 = 0u64
+        for p in 0u64..ps.len() {
+            let si: u64 = ps[p]
+            let sd: u64 = m.stacks[si].dim
+            let a: u64 = pa[p]
+            let w: u64 = pb[p] - a
+            let src: [f32] = outs[si].view_of()
+            for c in 0u64..w {
+                full[i * od + o + c] = src[i * sd + a + c]
+            }
+            o = o + w
+        }
+    }
+    downsample_seq(full.view_of(), tc, od, m.out_down.view_of(), m.out_down.len())
+}

@@ -1,0 +1,677 @@
+namespace blood_tinyvoice
+
+// Linear weight kind: 0 = f32, 1 = i8, 2 = i4 (packed nibbles, lo = c+8)
+pub struct Linear {
+    pub kind: u8,
+    pub rows: u64,
+    pub cols: u64,
+    pub k_pad: u64,
+    pub group: u64,
+    pub n_groups: u64,
+    pub q: Vec<u8>,
+    pub s: Vec<f32>,
+    pub f32w: Vec<f32>,
+    pub bias: Vec<f32>,
+    pub has_bias: bool,
+}
+
+pub fn Linear.empty() -> Linear {
+    Linear {
+        kind: 0u8, rows: 0u64, cols: 0u64, k_pad: 0u64, group: 1u64, n_groups: 1u64,
+        q: Vec.new<u8>(), s: Vec.new<f32>(), f32w: Vec.new<f32>(), bias: Vec.new<f32>(), has_bias: false,
+    }
+}
+
+pub struct BiasNorm {
+    pub bias: Vec<f32>,
+    pub scale: f32,
+    pub dim: u64,
+}
+
+pub struct FeedForward {
+    pub inp: Linear,
+    pub out: Linear,
+}
+
+pub struct AttnWeights {
+    pub in_proj: Linear,
+    pub pos: Linear,
+    pub heads: u64,
+    pub qd: u64,
+    pub pd: u64,
+}
+
+pub struct SelfAttn {
+    pub inp: Linear,
+    pub out: Linear,
+    pub heads: u64,
+}
+
+pub struct NonlinAttn {
+    pub inp: Linear,
+    pub out: Linear,
+    pub hid: u64,
+}
+
+pub struct ConvMod {
+    pub inp: Linear,
+    pub causal_w: Vec<f32>,
+    pub causal_b: Vec<f32>,
+    pub chunk_w: Vec<f32>,
+    pub chunk_b: Vec<f32>,
+    pub scale: Vec<f32>,
+    pub out: Linear,
+    pub dim: u64,
+    pub kernel: u64,
+    pub half: u64,
+}
+
+pub struct Layer {
+    pub attn: AttnWeights,
+    pub ff1: FeedForward,
+    pub ff2: FeedForward,
+    pub ff3: FeedForward,
+    pub nonlin: NonlinAttn,
+    pub sa1: SelfAttn,
+    pub sa2: SelfAttn,
+    pub conv1: ConvMod,
+    pub conv2: ConvMod,
+    pub norm: BiasNorm,
+    pub bypass: Vec<f32>,
+    pub bypass_mid: Vec<f32>,
+}
+
+pub struct Stack {
+    pub layers: Vec<Layer>,
+    pub dim: u64,
+    pub ds: u64,
+    pub down: Vec<f32>,
+    pub combine: Vec<f32>,
+}
+
+pub struct Embed {
+    pub c0: Linear,
+    pub c1: Linear,
+    pub c2: Linear,
+    pub dw_w: Vec<f32>,
+    pub dw_b: Vec<f32>,
+    pub pw1: Linear,
+    pub pw2: Linear,
+    pub out: Linear,
+    pub norm: BiasNorm,
+}
+
+pub struct JoinerLang {
+    pub out: Linear,
+    pub ids: Vec<u32>,
+}
+
+pub struct Model {
+    pub embed: Embed,
+    pub stacks: Vec<Stack>,
+    pub d0: u64,
+    pub enc_dim: u64,
+    pub pos_dim: u64,
+    pub left: u64,
+    pub chunk: u64,
+    pub context: u64,
+    pub dec_dim: u64,
+    pub joiner_dim: u64,
+    pub out_down: Vec<f32>,
+    pub lang_vec: Vec<Vec<f32>>,
+    pub lang_codes: Vec<str>,
+    pub dec_emb_q: Vec<u8>,
+    pub dec_emb_s: Vec<f32>,
+    pub dec_emb_f32: Vec<f32>,
+    pub dec_emb_vocab: u64,
+    pub dec_emb_is_i8: bool,
+    pub dec_conv_packed: Vec<f32>,
+    pub joiner_enc: Linear,
+    pub joiner_dec: Linear,
+    pub joiner_langs: Vec<JoinerLang>,
+    pub pieces: Vec<str>,
+    pub fb: Fbank,
+}
+
+// ---------- TZF binary cursor ----------
+struct TensorMeta {
+    name: str,
+    kind: u8,
+    ndim: u8,
+    dims: Vec<u32>,
+    bits: u8,
+    group: u32,
+    scale_type: u8,
+    row_pad: u64,
+    n_groups: u64,
+    raw_off: u64,
+    raw_len: u64,
+    scale_off: u64,
+    scale_len: u64,
+}
+
+fn rd_str(b: [u8], mut pos: u64) -> str fails { std.Malformed } {
+    if pos + 2u64 > b.len() { fail std.Malformed { at: pos } }
+    let n: u64 = rd_u16_le(b, pos).to_u64()
+    pos = pos + 2u64
+    if pos + n > b.len() { fail std.Malformed { at: pos } }
+    let s: str = std.text.from_utf8_slice(b[pos..pos + n])?
+    pos = pos + n
+    s
+}
+
+fn align4(pos: u64) -> u64 {
+    let rem: u64 = pos & 3u64
+    if rem == 0u64 { pos } else { pos + (4u64 - rem) }
+}
+
+fn meta_numel(t: TensorMeta) -> u64 {
+    let n: u64 = 1u64
+    for i in 0u64..t.dims.len() {
+        n = n * t.dims[i].to_u64()
+    }
+    n
+}
+
+fn find_meta(index: Map<str, u64>, metas: [TensorMeta], name: str) -> view TensorMeta fails { std.Malformed } {
+    let idx: u64 = index.get(name) catch { NotFound => { fail std.Malformed { at: 0u64 } } }
+    metas[idx]
+}
+
+fn read_scales_f32(b: [u8], off: u64, scale_type: u8, count: u64) -> Vec<f32> {
+    let sc: Vec<f32> = Vec.with_capacity<f32>(count)
+    if scale_type == 1u8 {
+        for i in 0u64..count {
+            let h: u16 = rd_u16_le(b, off + i * 2u64)
+            sc.push(f16_to_f32(h))
+        }
+    } else {
+        for i in 0u64..count {
+            sc.push(rd_f32_le(b, off + i * 4u64))
+        }
+    }
+    sc
+}
+
+fn load_tensor_f32(b: [u8], index: Map<str, u64>, metas: [TensorMeta], name: str) -> Vec<f32> fails { std.Malformed } {
+    let t: view TensorMeta = find_meta(index, metas, name)?
+    let numel: u64 = meta_numel(t)
+    let out: Vec<f32> = Vec.with_capacity<f32>(numel)
+    if t.kind == 0u8 {
+        for i in 0u64..numel {
+            out.push(rd_f32_le(b, t.raw_off + i * 4u64))
+        }
+        return out
+    }
+    let rows: u64 = t.dims[0].to_u64()
+    let cols: u64 = numel / rows
+    let grp: u64 = t.group.to_u64()
+    let sc: Vec<f32> = read_scales_f32(b, t.scale_off, t.scale_type, rows * t.n_groups)
+    let row_bytes: u64 = if t.bits == 4u8 { t.row_pad >> 1 } else { t.row_pad }
+    for r in 0u64..rows {
+        let roff: u64 = t.raw_off + r * row_bytes
+        let soff: u64 = r * t.n_groups
+        for c in 0u64..cols {
+            let qv: f32 = if t.bits == 4u8 {
+                let byte: u8 = b[roff + (c >> 1)]
+                let nib: u8 = if (c & 1u64) != 0u64 { byte >> 4 } else { byte & 0x0fu8 }
+                (nib.to_i32() - 8i32).to_f32()
+            } else {
+                b[roff + c].to_i8().to_f32()
+            }
+            out.push(qv * sc[soff + c / grp])
+        }
+    }
+    out
+}
+
+fn transpose_2d(src: [f32], rows: u64, cols: u64) -> Vec<f32> {
+    let dst: Vec<f32> = Vec.filled<f32>(rows * cols, 0.0f32)
+    for r in 0u64..rows {
+        for c in 0u64..cols {
+            dst[c * rows + r] = src[r * cols + c]
+        }
+    }
+    dst
+}
+
+fn copy_slice_u8(b: [u8], off: u64, len: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(len)
+    for i in 0u64..len { out.push(b[off + i]) }
+    out
+}
+
+fn copy_slice_f32(b: [f32], off: u64, len: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity<f32>(len)
+    for i in 0u64..len { out.push(b[off + i]) }
+    out
+}
+
+fn cfg_u64(cfg: Map<str, i32>, k: str) -> u64 {
+    (cfg.lookup(k) ?? 0i32).to_u64()
+}
+
+fn load_linear(b: [u8], index: Map<str, u64>, metas: [TensorMeta], prefix: str, has_bias: bool) -> Linear fails { std.Malformed } {
+    let wn: str = "${prefix}.weight"
+    let t: view TensorMeta = find_meta(index, metas, wn)?
+    let rows: u64 = t.dims[0].to_u64()
+    let cols: u64 = meta_numel(t) / rows
+    let lin: Linear = Linear.empty()
+    lin.rows = rows
+    lin.cols = cols
+    if t.kind == 1u8 && (t.bits == 4u8 || t.bits == 8u8) {
+        lin.kind = if t.bits == 4u8 { 2u8 } else { 1u8 }
+        lin.k_pad = t.row_pad
+        lin.group = t.group.to_u64()
+        lin.n_groups = t.n_groups
+        lin.q = copy_slice_u8(b, t.raw_off, t.raw_len)
+        lin.s = read_scales_f32(b, t.scale_off, t.scale_type, rows * t.n_groups)
+    } else {
+        lin.kind = 0u8
+        lin.k_pad = cols
+        lin.group = cols
+        lin.n_groups = 1u64
+        lin.f32w = load_tensor_f32(b, index, metas, wn)?
+    }
+    if has_bias {
+        lin.bias = load_tensor_f32(b, index, metas, "${prefix}.bias")?
+        lin.has_bias = true
+    }
+    lin
+}
+
+fn load_conv_linear(b: [u8], index: Map<str, u64>, metas: [TensorMeta], prefix: str, cout: u64, cin: u64) -> Linear fails { std.Malformed } {
+    let wn: str = "${prefix}.weight"
+    let kk: u64 = 9u64 * cin
+    let t: view TensorMeta = find_meta(index, metas, wn)?
+    let lin: Linear = Linear.empty()
+    lin.rows = cout
+    lin.cols = kk
+    lin.k_pad = kk
+    lin.group = kk
+    lin.n_groups = 1u64
+    if t.kind == 1u8 && t.bits == 8u8 && t.n_groups == 1u64 {
+        let perm: Vec<u8> = Vec.filled<u8>(cout * kk, 0u8)
+        for o in 0u64..cout {
+            for a in 0u64..3u64 {
+                for bb in 0u64..3u64 {
+                    for ci in 0u64..cin {
+                        let dst_i: u64 = o * kk + (a * 3u64 + bb) * cin + ci
+                        let src_i: u64 = o * kk + ci * 9u64 + a * 3u64 + bb
+                        perm[dst_i] = b[t.raw_off + src_i]
+                    }
+                }
+            }
+        }
+        lin.kind = 1u8
+        lin.q = perm
+        lin.s = read_scales_f32(b, t.scale_off, t.scale_type, cout)
+    } else {
+        let raw: Vec<f32> = load_tensor_f32(b, index, metas, wn)?
+        let perm: Vec<f32> = Vec.filled<f32>(cout * kk, 0.0f32)
+        for o in 0u64..cout {
+            for a in 0u64..3u64 {
+                for bb in 0u64..3u64 {
+                    for ci in 0u64..cin {
+                        perm[o * kk + (a * 3u64 + bb) * cin + ci] = raw[o * kk + ci * 9u64 + a * 3u64 + bb]
+                    }
+                }
+            }
+        }
+        lin.kind = 0u8
+        lin.f32w = perm
+    }
+    lin.bias = load_tensor_f32(b, index, metas, "${prefix}.bias")?
+    lin.has_bias = true
+    lin
+}
+
+fn load_bias_norm(b: [u8], index: Map<str, u64>, metas: [TensorMeta], prefix: str, dim: u64) -> BiasNorm fails { std.Malformed } {
+    let bias: Vec<f32> = load_tensor_f32(b, index, metas, "${prefix}.bias")?
+    let ls: Vec<f32> = load_tensor_f32(b, index, metas, "${prefix}.log_scale")?
+    BiasNorm { bias, scale: exp_f32(ls[0]), dim }
+}
+
+fn softmax_new(xs: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = copy_slice_f32(xs, 0u64, xs.len())
+    softmax_inplace(mut out.slice_mut(0u64, out.len()))
+    out
+}
+
+pub fn load_model_tzf(path: str) -> Model needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let raw_vec: Vec<u8> = std.sys.Fs.read(path)?
+    let b: [u8] = raw_vec.view_of()
+    if b.len() < 8u64 { fail std.Malformed { at: 0u64 } }
+    if b[0] != 84u8 || b[1] != 90u8 || b[2] != 70u8 { fail std.Malformed { at: 0u64 } }
+    let ver: u8 = b[3] - 48u8
+    let pos: u64 = 4u64
+
+    let n_cfg: u64 = rd_u32_le(b, pos).to_u64()
+    pos = pos + 4u64
+    let cfg: Map<str, i32> = Map.new<str, i32>()
+    for _ in 0u64..n_cfg {
+        let k: str = rd_str(b, mut pos)?
+        let v: i32 = rd_i32_le(b, pos)
+        pos = pos + 4u64
+        cfg.insert(move k, v)
+    }
+
+    let txt: Map<str, str> = Map.new<str, str>()
+    if ver >= 3u8 {
+        let n_txt: u64 = rd_u32_le(b, pos).to_u64()
+        pos = pos + 4u64
+        for _ in 0u64..n_txt {
+            let k: str = rd_str(b, mut pos)?
+            let v: str = rd_str(b, mut pos)?
+            txt.insert(move k, move v)
+        }
+    }
+
+    let n_t: u64 = rd_u32_le(b, pos).to_u64()
+    pos = pos + 4u64
+    let metas: Vec<TensorMeta> = Vec.with_capacity<TensorMeta>(n_t)
+    let index: Map<str, u64> = Map.new<str, u64>()
+    for ti in 0u64..n_t {
+        let name: str = rd_str(b, mut pos)?
+        let kind: u8 = b[pos]
+        let ndim: u8 = b[pos + 1u64]
+        pos = pos + 2u64
+        let dims: Vec<u32> = Vec.with_capacity<u32>(ndim.to_u64())
+        let numel: u64 = 1u64
+        for _ in 0u64..ndim.to_u64() {
+            let d: u32 = rd_u32_le(b, pos)
+            pos = pos + 4u64
+            dims.push(d)
+            numel = numel * d.to_u64()
+        }
+        if kind == 0u8 {
+            pos = align4(pos)
+            let rlen: u64 = numel * 4u64
+            let roff: u64 = pos
+            pos = pos + rlen
+            index.insert(name.clone(), ti)
+            metas.push(TensorMeta {
+                name, kind, ndim, dims, bits: 0u8, group: 0u32, scale_type: 0u8,
+                row_pad: 0u64, n_groups: 0u64, raw_off: roff, raw_len: rlen, scale_off: 0u64, scale_len: 0u64,
+            })
+        } else {
+            let bits: u8 = b[pos]
+            let grp: u32 = rd_u32_le(b, pos + 1u64)
+            let st: u8 = b[pos + 5u64]
+            pos = align4(pos + 6u64)
+            let rows: u64 = dims[0].to_u64()
+            let cols: u64 = numel / rows
+            let gu: u64 = grp.to_u64()
+            let ng: u64 = (cols + gu - 1u64) / gu
+            let rpad: u64 = ng * gu
+            let total: u64 = rows * rpad
+            let rlen: u64 = if bits == 4u8 { (total + 1u64) / 2u64 } else { total }
+            let roff: u64 = pos
+            pos = align4(pos + rlen)
+            let slen: u64 = rows * ng * (if st == 1u8 { 2u64 } else { 4u64 })
+            let soff: u64 = pos
+            pos = pos + slen
+            index.insert(name.clone(), ti)
+            metas.push(TensorMeta {
+                name, kind, ndim, dims, bits, group: grp, scale_type: st,
+                row_pad: rpad, n_groups: ng, raw_off: roff, raw_len: rlen, scale_off: soff, scale_len: slen,
+            })
+        }
+    }
+
+    let n_p: u64 = rd_u32_le(b, pos).to_u64()
+    pos = pos + 4u64
+    let pieces: Vec<str> = Vec.with_capacity<str>(n_p)
+    for _ in 0u64..n_p {
+        pieces.push(rd_str(b, mut pos)?)
+    }
+
+    let mv: [TensorMeta] = metas.view_of()
+    let n_stacks: u64 = cfg_u64(cfg, "n_stacks")
+    let pos_dim: u64 = cfg_u64(cfg, "pos_dim")
+    let left: u64 = cfg_u64(cfg, "left_context")
+    let chunk: u64 = cfg_u64(cfg, "chunk")
+    let context: u64 = cfg_u64(cfg, "context")
+    let n_langs: u64 = cfg_u64(cfg, "n_langs")
+    let shared: u64 = cfg_u64(cfg, "shared")
+    let lang_size: u64 = cfg_u64(cfg, "lang_size")
+
+    let stacks: Vec<Stack> = Vec.with_capacity<Stack>(n_stacks)
+    let enc_dim: u64 = 0u64
+    for s in 0u64..n_stacks {
+        let dim: u64 = cfg_u64(cfg, "encoder_dim.${s}")
+        let nl: u64 = cfg_u64(cfg, "num_encoder_layers.${s}")
+        let ds: u64 = cfg_u64(cfg, "downsampling_factor.${s}")
+        let heads: u64 = cfg_u64(cfg, "num_heads.${s}")
+        let qd: u64 = cfg_u64(cfg, "query_head_dim.${s}")
+        let pd: u64 = cfg_u64(cfg, "pos_head_dim.${s}")
+        let kernel: u64 = cfg_u64(cfg, "cnn_module_kernel.${s}")
+        let half: u64 = kernel / 2u64 + 1u64
+        let hid: u64 = 3u64 * dim / 4u64
+        let base: str = if ds == 1u64 { "encoder.encoders.${s}" } else { "encoder.encoders.${s}.encoder" }
+
+        let layers: Vec<Layer> = Vec.with_capacity<Layer>(nl)
+        for l in 0u64..nl {
+            let p: str = "${base}.layers.${l}"
+            let attn: AttnWeights = AttnWeights {
+                in_proj: load_linear(b, index, mv, "${p}.self_attn_weights.in_proj", true)?,
+                pos: load_linear(b, index, mv, "${p}.self_attn_weights.linear_pos", false)?,
+                heads, qd, pd,
+            }
+            let ff1: FeedForward = FeedForward {
+                inp: load_linear(b, index, mv, "${p}.feed_forward1.in_proj", true)?,
+                out: load_linear(b, index, mv, "${p}.feed_forward1.out_proj", true)?,
+            }
+            let ff2: FeedForward = FeedForward {
+                inp: load_linear(b, index, mv, "${p}.feed_forward2.in_proj", true)?,
+                out: load_linear(b, index, mv, "${p}.feed_forward2.out_proj", true)?,
+            }
+            let ff3: FeedForward = FeedForward {
+                inp: load_linear(b, index, mv, "${p}.feed_forward3.in_proj", true)?,
+                out: load_linear(b, index, mv, "${p}.feed_forward3.out_proj", true)?,
+            }
+            let nonlin: NonlinAttn = NonlinAttn {
+                inp: load_linear(b, index, mv, "${p}.nonlin_attention.in_proj", true)?,
+                out: load_linear(b, index, mv, "${p}.nonlin_attention.out_proj", true)?,
+                hid,
+            }
+            let sa1: SelfAttn = SelfAttn {
+                inp: load_linear(b, index, mv, "${p}.self_attn1.in_proj", true)?,
+                out: load_linear(b, index, mv, "${p}.self_attn1.out_proj", true)?,
+                heads,
+            }
+            let sa2: SelfAttn = SelfAttn {
+                inp: load_linear(b, index, mv, "${p}.self_attn2.in_proj", true)?,
+                out: load_linear(b, index, mv, "${p}.self_attn2.out_proj", true)?,
+                heads,
+            }
+            let cm1_sc_raw: Vec<f32> = load_tensor_f32(b, index, mv, "${p}.conv_module1.depthwise_conv.chunkwise_conv_scale")?
+            let cm1_sc: Vec<f32> = Vec.filled<f32>(2u64 * kernel * dim, 0.0f32)
+            for hh in 0u64..2u64 {
+                for dd in 0u64..dim {
+                    for kk in 0u64..kernel {
+                        cm1_sc[(hh * kernel + kk) * dim + dd] = cm1_sc_raw[(hh * dim + dd) * kernel + kk]
+                    }
+                }
+            }
+            let conv1: ConvMod = ConvMod {
+                inp: load_linear(b, index, mv, "${p}.conv_module1.in_proj", true)?,
+                causal_w: transpose_2d(load_tensor_f32(b, index, mv, "${p}.conv_module1.depthwise_conv.causal_conv.weight")?.view_of(), dim, half),
+                causal_b: load_tensor_f32(b, index, mv, "${p}.conv_module1.depthwise_conv.causal_conv.bias")?,
+                chunk_w: transpose_2d(load_tensor_f32(b, index, mv, "${p}.conv_module1.depthwise_conv.chunkwise_conv.weight")?.view_of(), dim, kernel),
+                chunk_b: load_tensor_f32(b, index, mv, "${p}.conv_module1.depthwise_conv.chunkwise_conv.bias")?,
+                scale: cm1_sc,
+                out: load_linear(b, index, mv, "${p}.conv_module1.out_proj", true)?,
+                dim, kernel, half,
+            }
+            let cm2_sc_raw: Vec<f32> = load_tensor_f32(b, index, mv, "${p}.conv_module2.depthwise_conv.chunkwise_conv_scale")?
+            let cm2_sc: Vec<f32> = Vec.filled<f32>(2u64 * kernel * dim, 0.0f32)
+            for hh in 0u64..2u64 {
+                for dd in 0u64..dim {
+                    for kk in 0u64..kernel {
+                        cm2_sc[(hh * kernel + kk) * dim + dd] = cm2_sc_raw[(hh * dim + dd) * kernel + kk]
+                    }
+                }
+            }
+            let conv2: ConvMod = ConvMod {
+                inp: load_linear(b, index, mv, "${p}.conv_module2.in_proj", true)?,
+                causal_w: transpose_2d(load_tensor_f32(b, index, mv, "${p}.conv_module2.depthwise_conv.causal_conv.weight")?.view_of(), dim, half),
+                causal_b: load_tensor_f32(b, index, mv, "${p}.conv_module2.depthwise_conv.causal_conv.bias")?,
+                chunk_w: transpose_2d(load_tensor_f32(b, index, mv, "${p}.conv_module2.depthwise_conv.chunkwise_conv.weight")?.view_of(), dim, kernel),
+                chunk_b: load_tensor_f32(b, index, mv, "${p}.conv_module2.depthwise_conv.chunkwise_conv.bias")?,
+                scale: cm2_sc,
+                out: load_linear(b, index, mv, "${p}.conv_module2.out_proj", true)?,
+                dim, kernel, half,
+            }
+            let norm: BiasNorm = load_bias_norm(b, index, mv, "${p}.norm", dim)?
+            let bypass: Vec<f32> = load_tensor_f32(b, index, mv, "${p}.bypass.bypass_scale")?
+            let bypass_mid: Vec<f32> = load_tensor_f32(b, index, mv, "${p}.bypass_mid.bypass_scale")?
+            layers.push(Layer { attn, ff1, ff2, ff3, nonlin, sa1, sa2, conv1, conv2, norm, bypass, bypass_mid })
+        }
+        let down: Vec<f32> = if ds > 1u64 {
+            softmax_new(load_tensor_f32(b, index, mv, "encoder.encoders.${s}.downsample.bias")?.view_of())
+        } else { Vec.new<f32>() }
+        let combine: Vec<f32> = if ds > 1u64 {
+            load_tensor_f32(b, index, mv, "encoder.encoders.${s}.out_combiner.bypass_scale")?
+        } else { Vec.new<f32>() }
+        if dim > enc_dim { enc_dim = dim }
+        stacks.push(Stack { layers, dim, ds, down, combine })
+    }
+    let d0: u64 = stacks[0].dim
+    let out_down: Vec<f32> = softmax_new(load_tensor_f32(b, index, mv, "encoder.downsample_output.bias")?.view_of())
+
+    // Embed
+    let c0: Linear = load_conv_linear(b, index, mv, "encoder_embed.conv.0", 8u64, 1u64)?
+    let c1: Linear = load_conv_linear(b, index, mv, "encoder_embed.conv.4", 32u64, 8u64)?
+    let c2: Linear = load_conv_linear(b, index, mv, "encoder_embed.conv.7", 128u64, 32u64)?
+    let dw_w: Vec<f32> = transpose_2d(load_tensor_f32(b, index, mv, "encoder_embed.convnext.depthwise_conv.weight")?.view_of(), 128u64, 49u64)
+    let dw_b: Vec<f32> = load_tensor_f32(b, index, mv, "encoder_embed.convnext.depthwise_conv.bias")?
+    let pw1: Linear = load_linear(b, index, mv, "encoder_embed.convnext.pointwise_conv1", true)?
+    let pw2: Linear = load_linear(b, index, mv, "encoder_embed.convnext.pointwise_conv2", true)?
+
+    let ok: u64 = 19u64 * 128u64
+    let ot: view TensorMeta = find_meta(index, mv, "encoder_embed.out.weight")?
+    let emb_out: Linear = Linear.empty()
+    emb_out.rows = d0
+    emb_out.cols = ok
+    emb_out.k_pad = ok
+    emb_out.group = ok
+    emb_out.n_groups = 1u64
+    if ot.kind == 1u8 && ot.bits == 8u8 && ot.n_groups == 1u64 {
+        let perm: Vec<u8> = Vec.filled<u8>(d0 * ok, 0u8)
+        for r in 0u64..d0 {
+            for p in 0u64..ok {
+                let src_p: u64 = (p % 128u64) * 19u64 + (p / 128u64)
+                perm[r * ok + p] = b[ot.raw_off + r * ok + src_p]
+            }
+        }
+        emb_out.kind = 1u8
+        emb_out.q = perm
+        emb_out.s = read_scales_f32(b, ot.scale_off, ot.scale_type, d0)
+    } else {
+        let raw_eo: Vec<f32> = load_tensor_f32(b, index, mv, "encoder_embed.out.weight")?
+        let perm: Vec<f32> = Vec.filled<f32>(d0 * ok, 0.0f32)
+        for r in 0u64..d0 {
+            for p in 0u64..ok {
+                let src_p: u64 = (p % 128u64) * 19u64 + (p / 128u64)
+                perm[r * ok + p] = raw_eo[r * ok + src_p]
+            }
+        }
+        emb_out.kind = 0u8
+        emb_out.f32w = perm
+    }
+    emb_out.bias = load_tensor_f32(b, index, mv, "encoder_embed.out.bias")?
+    emb_out.has_bias = true
+    let emb_norm: BiasNorm = load_bias_norm(b, index, mv, "encoder_embed.out_norm", d0)?
+    let embed: Embed = Embed { c0, c1, c2, dw_w, dw_b, pw1, pw2, out: emb_out, norm: emb_norm }
+
+    // Languages
+    let lang_codes: Vec<str> = Vec.with_capacity<str>(n_langs)
+    for k in 0u64..n_langs {
+        lang_codes.push(txt.lookup("lang.${k}") ?? "en")
+    }
+    let le: Vec<f32> = load_tensor_f32(b, index, mv, "lang_embed.weight")?
+    let lang_vec: Vec<Vec<f32>> = Vec.with_capacity<Vec<f32>>(n_langs)
+    for k in 0u64..n_langs {
+        let lv: Vec<f32> = copy_slice_f32(le.view_of(), k * d0, d0)
+        lang_vec.push(move lv)
+    }
+
+    // Decoder embedding & grouped conv
+    let det: view TensorMeta = find_meta(index, mv, "decoder.embedding.weight")?
+    let dec_emb_vocab: u64 = det.dims[0].to_u64()
+    let dec_dim: u64 = meta_numel(det) / dec_emb_vocab
+    let dec_emb_is_i8: bool = det.kind == 1u8 && det.bits == 8u8 && det.n_groups == 1u64
+    let dec_emb_q: Vec<u8> = if dec_emb_is_i8 { copy_slice_u8(b, det.raw_off, det.raw_len) } else { Vec.new<u8>() }
+    let dec_emb_s: Vec<f32> = if dec_emb_is_i8 { read_scales_f32(b, det.scale_off, det.scale_type, dec_emb_vocab) } else { Vec.new<f32>() }
+    let dec_emb_f32: Vec<f32> = if dec_emb_is_i8 { Vec.new<f32>() } else { load_tensor_f32(b, index, mv, "decoder.embedding.weight")? }
+
+    let dc_raw: Vec<f32> = load_tensor_f32(b, index, mv, "decoder.conv.weight")?
+    let ng: u64 = dec_dim / 4u64
+    let dec_conv_packed: Vec<f32> = Vec.filled<f32>(ng * context * 16u64, 0.0f32)
+    for g in 0u64..ng {
+        for ll in 0u64..4u64 {
+            let o: u64 = g * 4u64 + ll
+            for ii in 0u64..4u64 {
+                for kk in 0u64..context {
+                    dec_conv_packed[(g * context + kk) * 16u64 + ii * 4u64 + ll] = dc_raw[(o * 4u64 + ii) * context + kk]
+                }
+            }
+        }
+    }
+
+    // Joiner
+    let joiner_enc: Linear = load_linear(b, index, mv, "joiner.encoder_proj", true)?
+    let joiner_dim: u64 = joiner_enc.rows
+    let joiner_dec: Linear = load_linear(b, index, mv, "joiner.decoder_proj", true)?
+    let jt: view TensorMeta = find_meta(index, mv, "joiner.output_linear.weight")?
+    let jvocab: u64 = jt.dims[0].to_u64()
+    let jb: Vec<f32> = load_tensor_f32(b, index, mv, "joiner.output_linear.bias")?
+    let j_is_i8: bool = jt.kind == 1u8 && jt.bits == 8u8 && jt.n_groups == 1u64
+    let jsc: Vec<f32> = if j_is_i8 { read_scales_f32(b, jt.scale_off, jt.scale_type, jvocab) } else { Vec.new<f32>() }
+    let jf32: Vec<f32> = if j_is_i8 { Vec.new<f32>() } else { load_tensor_f32(b, index, mv, "joiner.output_linear.weight")? }
+
+    let joiner_langs: Vec<JoinerLang> = Vec.with_capacity<JoinerLang>(n_langs)
+    for k in 0u64..n_langs {
+        let ids: Vec<u32> = Vec.new<u32>()
+        for id in 0u64..(shared + lang_size) { ids.push(id.to_u32()) }
+        if k != 0u64 {
+            for id in (shared + k * lang_size)..(shared + (k + 1u64) * lang_size) { ids.push(id.to_u32()) }
+        }
+        let ni: u64 = ids.len()
+        let ol: Linear = Linear.empty()
+        ol.rows = ni; ol.cols = joiner_dim; ol.k_pad = joiner_dim; ol.group = joiner_dim; ol.n_groups = 1u64
+        ol.has_bias = true
+        let ob: Vec<f32> = Vec.with_capacity<f32>(ni)
+        if j_is_i8 {
+            ol.kind = 1u8
+            let oq: Vec<u8> = Vec.with_capacity<u8>(ni * joiner_dim)
+            let os: Vec<f32> = Vec.with_capacity<f32>(ni)
+            for j in 0u64..ni {
+                let gid: u64 = ids[j].to_u64()
+                for c in 0u64..joiner_dim { oq.push(b[jt.raw_off + gid * joiner_dim + c]) }
+                os.push(jsc[gid])
+                ob.push(jb[gid])
+            }
+            ol.q = oq; ol.s = os
+        } else {
+            ol.kind = 0u8
+            let ow: Vec<f32> = Vec.with_capacity<f32>(ni * joiner_dim)
+            for j in 0u64..ni {
+                let gid: u64 = ids[j].to_u64()
+                for c in 0u64..joiner_dim { ow.push(jf32[gid * joiner_dim + c]) }
+                ob.push(jb[gid])
+            }
+            ol.f32w = ow
+        }
+        ol.bias = ob
+        joiner_langs.push(JoinerLang { out: ol, ids })
+    }
+
+    let fb: Fbank = Fbank.new()
+    Model {
+        embed, stacks, d0, enc_dim, pos_dim, left, chunk, context, dec_dim, joiner_dim,
+        out_down, lang_vec, lang_codes, dec_emb_q, dec_emb_s, dec_emb_f32, dec_emb_vocab, dec_emb_is_i8,
+        dec_conv_packed, joiner_enc, joiner_dec, joiner_langs, pieces, fb,
+    }
+}

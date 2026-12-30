@@ -72,6 +72,23 @@ Drop `mobile/android/TinyVoiceBridge.kt` into your app or `InputMethodService` t
 ```
 Add `include/tinyasr.h` to your bridging header, link `libtinyvoice.a`, and use `mobile/ios/TinyVoice.swift`.
 
+## A/B Comparison: C11 vs Pure Blood (`blood 0.0.25`)
+
+Full pure-Blood implementation lives in `blood_tinyvoice/` (zero C FFI, zero GC, `std.simd.u8x32.usdot` + `std.simd.f32x8.fma` + `std.tasks.PoolTasks`). Interleaved A/B benchmark (5 pairs + warmup, `en-es-it-pt.tzf` 36 MB INT4, `jfk.wav` 11.00 s, `x86_64` AVX2):
+
+| Config | Engine | Load | Infer (med) | RTFx | Wall | Peak RSS | B/C | Output |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| 1T `beam=4` | C11 | 24.6 ms | 310.6 ms | **35.4×** | 336.1 ms | **55.4 MB** | 1.00× | exact |
+| 1T `beam=4` | Blood | 41.6 ms | 1196.4 ms | **9.2×** | 1243.6 ms | **78.1 MB** | 3.85× | exact |
+| 2T `beam=4` | C11 | 23.8 ms | 211.3 ms | **52.1×** | 239.1 ms | **55.5 MB** | 1.00× | exact |
+| 2T `beam=4` | Blood | 40.3 ms | 886.1 ms | **12.4×** | 930.4 ms | **78.0 MB** | 4.19× | exact |
+| 4T `beam=4` | C11 | 23.7 ms | 161.0 ms | **68.3×** | 189.2 ms | **55.9 MB** | 1.00× | exact |
+| 4T `beam=4` | Blood | 43.2 ms | 661.5 ms | **16.6×** | 711.2 ms | **78.0 MB** | 4.11× | exact |
+| 4T `beam=1` | C11 | 24.0 ms | 139.2 ms | **79.0×** | 170.2 ms | **56.0 MB** | 1.00× | exact |
+| 4T `beam=1` | Blood | 40.6 ms | 539.4 ms | **20.4×** | 597.3 ms | **78.0 MB** | 3.87× | exact |
+
+Binary sizes: **C11 = 139.8 KB** vs **Blood = 695.1 KB**.
+
 ## Layout
 
 - `include/tinyasr.h` — Public C11 API (compatible with `tinyasr` v10 ABI)

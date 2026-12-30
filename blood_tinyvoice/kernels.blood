@@ -1,0 +1,363 @@
+namespace blood_tinyvoice
+
+// Quantize activation row x[0..cols] into signed INT8 xq[0..k_pad] with per-group-64 scale xs and sum xsum.
+@overflow(wrap)
+pub fn quant_act_group64(x: [f32], cols: u64, k_pad: u64, mut xq: [i8], mut xs: [f32], mut xsum: [i32]) {
+    let ng: u64 = k_pad / 64u64
+    for g in 0u64..ng {
+        let off: u64 = g * 64u64
+        let end: u64 = if off + 64u64 <= cols { off + 64u64 } else { cols }
+        let mx: f32 = 0.0f32
+        if end - off == 64u64 {
+            let vm: simd<f32, 8> = std.simd.f32x8.splat(0.0f32)
+            for k in 0u64..8u64 {
+                vm = std.simd.f32x8.max(vm, std.simd.f32x8.abs(std.simd.f32x8.load_slice(x, off + k * 8u64)))
+            }
+            mx = std.simd.f32x8.reduce_max(vm)
+        } else {
+            for j in off..end {
+                let a: f32 = std.f32.abs(x[j])
+                if a > mx { mx = a }
+            }
+        }
+        let sc: f32 = if mx > 1.0e-12f32 { mx * (1.0f32 / 127.0f32) } else { 0.0f32 }
+        let inv: f32 = if mx > 1.0e-12f32 { 127.0f32 / mx } else { 0.0f32 }
+        xs[g] = sc
+        let sum: i32 = 0i32
+        for j in off..end {
+            let v: i32 = round_i32(x[j] * inv)
+            if v > 127i32 { v = 127i32 }
+            if v < -127i32 { v = -127i32 }
+            xq[j] = v.to_i8()
+            sum = sum + v
+        }
+        for j in end..(off + 64u64) {
+            xq[j] = 0i8
+        }
+        xsum[g] = sum
+    }
+}
+
+// Pure-Blood fast SIMD unpack of 32 packed INT4 bytes (64 nibbles, lo first, value = nibble - 8)
+// using two 16-entry LUT-free shifts on pre-sliced 32-byte slice (zero stack array bounds checks!).
+@inline(always)
+@overflow(wrap)
+fn unpack_i4g64(wg: [u8]) -> (simd<u8, 32>, simd<u8, 32>) requires wg.len() >= 32u64 {
+    let w0: [u8; 32] = [
+        wg[0] & 15u8, wg[0] >> 4, wg[1] & 15u8, wg[1] >> 4,
+        wg[2] & 15u8, wg[2] >> 4, wg[3] & 15u8, wg[3] >> 4,
+        wg[4] & 15u8, wg[4] >> 4, wg[5] & 15u8, wg[5] >> 4,
+        wg[6] & 15u8, wg[6] >> 4, wg[7] & 15u8, wg[7] >> 4,
+        wg[8] & 15u8, wg[8] >> 4, wg[9] & 15u8, wg[9] >> 4,
+        wg[10] & 15u8, wg[10] >> 4, wg[11] & 15u8, wg[11] >> 4,
+        wg[12] & 15u8, wg[12] >> 4, wg[13] & 15u8, wg[13] >> 4,
+        wg[14] & 15u8, wg[14] >> 4, wg[15] & 15u8, wg[15] >> 4,
+    ]
+    let w1: [u8; 32] = [
+        wg[16] & 15u8, wg[16] >> 4, wg[17] & 15u8, wg[17] >> 4,
+        wg[18] & 15u8, wg[18] >> 4, wg[19] & 15u8, wg[19] >> 4,
+        wg[20] & 15u8, wg[20] >> 4, wg[21] & 15u8, wg[21] >> 4,
+        wg[22] & 15u8, wg[22] >> 4, wg[23] & 15u8, wg[23] >> 4,
+        wg[24] & 15u8, wg[24] >> 4, wg[25] & 15u8, wg[25] >> 4,
+        wg[26] & 15u8, wg[26] >> 4, wg[27] & 15u8, wg[27] >> 4,
+        wg[28] & 15u8, wg[28] >> 4, wg[29] & 15u8, wg[29] >> 4,
+        wg[30] & 15u8, wg[30] >> 4, wg[31] & 15u8, wg[31] >> 4,
+    ]
+    (std.simd.u8x32.from_array(w0), std.simd.u8x32.from_array(w1))
+}
+
+@inline(always)
+@overflow(wrap)
+fn dot_i4g64_usdot(wp: [u8], w_off: u64, xq: [i8], x_off: u64, xsum: i32) -> i32 {
+    let wg: [u8] = wp[w_off..w_off + 32u64]
+    let (w0, w1) = unpack_i4g64(wg)
+    let x0: simd<i8, 32> = std.simd.i8x32.load_slice(xq, x_off)
+    let x1: simd<i8, 32> = std.simd.i8x32.load_slice(xq, x_off + 32u64)
+    let acc: simd<i32, 8> = std.simd.u8x32.usdot(std.simd.i32x8.splat(0i32), w0, x0)
+    acc = std.simd.u8x32.usdot(acc, w1, x1)
+    std.simd.i32x8.reduce_add(acc) - 8i32 * xsum
+}
+
+@inline(never)
+@overflow(wrap)
+fn linear_i4_m4_row(
+    wr: [u8], sr: [f32], b: f32, ng: u64,
+    xq0: [i8], xq1: [i8], xq2: [i8], xq3: [i8],
+    xs0: [f32], xs1: [f32], xs2: [f32], xs3: [f32],
+    z0: [i32], z1: [i32], z2: [i32], z3: [i32],
+) -> (f32, f32, f32, f32) {
+    let zero: simd<i32, 8> = std.simd.i32x8.splat(0i32)
+    let a0: f32 = b; let a1: f32 = b; let a2: f32 = b; let a3: f32 = b
+    for gg in 0u64..ng {
+        let wg: [u8] = wr[gg * 32u64..(gg + 1u64) * 32u64]
+        let (w0, w1) = unpack_i4g64(wg)
+        let goff: u64 = gg * 64u64
+        let ws: f32 = sr[gg]
+        let r0: simd<i32, 8> = std.simd.u8x32.usdot(
+            std.simd.u8x32.usdot(zero, w0, std.simd.i8x32.load_slice(xq0, goff)),
+            w1, std.simd.i8x32.load_slice(xq0, goff + 32u64))
+        let r1: simd<i32, 8> = std.simd.u8x32.usdot(
+            std.simd.u8x32.usdot(zero, w0, std.simd.i8x32.load_slice(xq1, goff)),
+            w1, std.simd.i8x32.load_slice(xq1, goff + 32u64))
+        let r2: simd<i32, 8> = std.simd.u8x32.usdot(
+            std.simd.u8x32.usdot(zero, w0, std.simd.i8x32.load_slice(xq2, goff)),
+            w1, std.simd.i8x32.load_slice(xq2, goff + 32u64))
+        let r3: simd<i32, 8> = std.simd.u8x32.usdot(
+            std.simd.u8x32.usdot(zero, w0, std.simd.i8x32.load_slice(xq3, goff)),
+            w1, std.simd.i8x32.load_slice(xq3, goff + 32u64))
+        a0 = a0 + (std.simd.i32x8.reduce_add(r0) - 8i32 * z0[gg]).to_f32() * (ws * xs0[gg])
+        a1 = a1 + (std.simd.i32x8.reduce_add(r1) - 8i32 * z1[gg]).to_f32() * (ws * xs1[gg])
+        a2 = a2 + (std.simd.i32x8.reduce_add(r2) - 8i32 * z2[gg]).to_f32() * (ws * xs2[gg])
+        a3 = a3 + (std.simd.i32x8.reduce_add(r3) - 8i32 * z3[gg]).to_f32() * (ws * xs3[gg])
+    }
+    (a0, a1, a2, a3)
+}
+
+@inline(never)
+@overflow(wrap)
+fn linear_i4_st(l: Linear, x: [f32], m: u64, mut y: [f32]) {
+    let rows: u64 = l.rows
+    let cols: u64 = l.cols
+    let ng: u64 = l.n_groups
+    let k_pad: u64 = l.k_pad
+    let grp: u64 = l.group
+    let row_bytes: u64 = k_pad >> 1
+    let xq: Vec<i8> = Vec.filled<i8>(m * k_pad, 0i8)
+    let xs: Vec<f32> = Vec.filled<f32>(m * ng, 0.0f32)
+    let xsum: Vec<i32> = Vec.filled<i32>(m * ng, 0i32)
+    for i in 0u64..m {
+        quant_act_group64(x[i * cols..(i + 1u64) * cols], cols, k_pad,
+                          mut xq.slice_mut(i * k_pad, (i + 1u64) * k_pad),
+                          mut xs.slice_mut(i * ng, (i + 1u64) * ng),
+                          mut xsum.slice_mut(i * ng, (i + 1u64) * ng))
+    }
+    let xqv: [i8] = xq.view_of()
+    let xsv: [f32] = xs.view_of()
+    let xsumv: [i32] = xsum.view_of()
+    let lv_q: [u8] = l.q.view_of()
+    let lv_s: [f32] = l.s.view_of()
+
+    if grp == 64u64 && m >= 4u64 {
+        let i: u64 = 0u64
+        while i + 4u64 <= m {
+            let xq0: [i8] = xqv[i * k_pad..(i + 1u64) * k_pad]
+            let xq1: [i8] = xqv[(i + 1u64) * k_pad..(i + 2u64) * k_pad]
+            let xq2: [i8] = xqv[(i + 2u64) * k_pad..(i + 3u64) * k_pad]
+            let xq3: [i8] = xqv[(i + 3u64) * k_pad..(i + 4u64) * k_pad]
+            let xs0: [f32] = xsv[i * ng..(i + 1u64) * ng]
+            let xs1: [f32] = xsv[(i + 1u64) * ng..(i + 2u64) * ng]
+            let xs2: [f32] = xsv[(i + 2u64) * ng..(i + 3u64) * ng]
+            let xs3: [f32] = xsv[(i + 3u64) * ng..(i + 4u64) * ng]
+            let z0: [i32] = xsumv[i * ng..(i + 1u64) * ng]
+            let z1: [i32] = xsumv[(i + 1u64) * ng..(i + 2u64) * ng]
+            let z2: [i32] = xsumv[(i + 2u64) * ng..(i + 3u64) * ng]
+            let z3: [i32] = xsumv[(i + 3u64) * ng..(i + 4u64) * ng]
+            let y0_off: u64 = i * rows
+            let y1_off: u64 = (i + 1u64) * rows
+            let y2_off: u64 = (i + 2u64) * rows
+            let y3_off: u64 = (i + 3u64) * rows
+            for r in 0u64..rows {
+                let wr: [u8] = lv_q[r * row_bytes..(r + 1u64) * row_bytes]
+                let sr: [f32] = lv_s[r * ng..(r + 1u64) * ng]
+                let b: f32 = if l.has_bias { l.bias[r] } else { 0.0f32 }
+                let (a0, a1, a2, a3) = linear_i4_m4_row(wr, sr, b, ng, xq0, xq1, xq2, xq3, xs0, xs1, xs2, xs3, z0, z1, z2, z3)
+                y[y0_off + r] = a0
+                y[y1_off + r] = a1
+                y[y2_off + r] = a2
+                y[y3_off + r] = a3
+            }
+            i = i + 4u64
+        }
+        while i < m {
+            let x_row_off: u64 = i * k_pad
+            let xs_off: u64 = i * ng
+            let y_off: u64 = i * rows
+            for r in 0u64..rows {
+                let w_row_off: u64 = r * row_bytes
+                let s_row_off: u64 = r * ng
+                let acc: f32 = if l.has_bias { l.bias[r] } else { 0.0f32 }
+                for gg in 0u64..ng {
+                    let d: i32 = dot_i4g64_usdot(lv_q, w_row_off + gg * 32u64, xqv, x_row_off + gg * 64u64, xsumv[xs_off + gg])
+                    acc = acc + d.to_f32() * (lv_s[s_row_off + gg] * xsv[xs_off + gg])
+                }
+                y[y_off + r] = acc
+            }
+            i = i + 1u64
+        }
+        return
+    }
+    for r in 0u64..rows {
+        let w_row_off: u64 = r * row_bytes
+        let s_row_off: u64 = r * ng
+        let b: f32 = if l.has_bias { l.bias[r] } else { 0.0f32 }
+        for i in 0u64..m {
+            let x_row_off: u64 = i * k_pad
+            let xs_off: u64 = i * ng
+            let acc: f32 = b
+            if grp == 64u64 {
+                for gg in 0u64..ng {
+                    let d: i32 = dot_i4g64_usdot(lv_q, w_row_off + gg * 32u64, xqv, x_row_off + gg * 64u64, xsumv[xs_off + gg])
+                    acc = acc + d.to_f32() * (lv_s[s_row_off + gg] * xsv[xs_off + gg])
+                }
+            } else {
+                for gg in 0u64..ng {
+                    let d: i32 = 0i32
+                    let goff: u64 = gg * grp
+                    let half_g: u64 = grp >> 1
+                    for bj in 0u64..half_g {
+                        let byte: u8 = lv_q[w_row_off + (goff >> 1) + bj]
+                        let w0: i32 = (byte & 0x0fu8).to_i32() - 8i32
+                        let w1: i32 = (byte >> 4).to_i32() - 8i32
+                        d = d + w0 * xqv[x_row_off + goff + bj * 2u64].to_i32()
+                              + w1 * xqv[x_row_off + goff + bj * 2u64 + 1u64].to_i32()
+                    }
+                    acc = acc + d.to_f32() * (lv_s[s_row_off + gg] * xsv[xs_off + gg])
+                }
+            }
+            y[i * rows + r] = acc
+        }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+fn dot_i8_f32(w: [u8], w_off: u64, x: [f32], x_off: u64, cols: u64) -> f32 {
+    let acc0: simd<f32, 8> = std.simd.f32x8.splat(0.0f32)
+    let j: u64 = 0u64
+    while j + 8u64 <= cols {
+        let wf: [f32; 8] = [
+            w[w_off + j + 0u64].to_i8().to_f32(), w[w_off + j + 1u64].to_i8().to_f32(),
+            w[w_off + j + 2u64].to_i8().to_f32(), w[w_off + j + 3u64].to_i8().to_f32(),
+            w[w_off + j + 4u64].to_i8().to_f32(), w[w_off + j + 5u64].to_i8().to_f32(),
+            w[w_off + j + 6u64].to_i8().to_f32(), w[w_off + j + 7u64].to_i8().to_f32(),
+        ]
+        acc0 = std.simd.f32x8.fma(std.simd.f32x8.from_array(wf), std.simd.f32x8.load_slice(x, x_off + j), acc0)
+        j = j + 8u64
+    }
+    let s: f32 = std.simd.f32x8.reduce_add(acc0)
+    while j < cols {
+        s = s + w[w_off + j].to_i8().to_f32() * x[x_off + j]
+        j = j + 1u64
+    }
+    s
+}
+
+@inline(never)
+@overflow(wrap)
+fn linear_i8_st(l: Linear, x: [f32], m: u64, mut y: [f32]) {
+    let rows: u64 = l.rows
+    let cols: u64 = l.cols
+    let k_pad: u64 = l.k_pad
+    let lv_q: [u8] = l.q.view_of()
+    let lv_s: [f32] = l.s.view_of()
+    if m >= 4u64 {
+        let i: u64 = 0u64
+        while i + 4u64 <= m {
+            let x0: [f32] = x[i * cols..(i + 1u64) * cols]
+            let x1: [f32] = x[(i + 1u64) * cols..(i + 2u64) * cols]
+            let x2: [f32] = x[(i + 2u64) * cols..(i + 3u64) * cols]
+            let x3: [f32] = x[(i + 3u64) * cols..(i + 4u64) * cols]
+            let y0_off: u64 = i * rows
+            let y1_off: u64 = (i + 1u64) * rows
+            let y2_off: u64 = (i + 2u64) * rows
+            let y3_off: u64 = (i + 3u64) * rows
+            for r in 0u64..rows {
+                let wr: [u8] = lv_q[r * k_pad..r * k_pad + cols]
+                let a0: simd<f32, 8> = std.simd.f32x8.splat(0.0f32)
+                let a1: simd<f32, 8> = std.simd.f32x8.splat(0.0f32)
+                let a2: simd<f32, 8> = std.simd.f32x8.splat(0.0f32)
+                let a3: simd<f32, 8> = std.simd.f32x8.splat(0.0f32)
+                let j: u64 = 0u64
+                while j + 8u64 <= cols {
+                    let wf: [f32; 8] = [
+                        wr[j + 0u64].to_i8().to_f32(), wr[j + 1u64].to_i8().to_f32(),
+                        wr[j + 2u64].to_i8().to_f32(), wr[j + 3u64].to_i8().to_f32(),
+                        wr[j + 4u64].to_i8().to_f32(), wr[j + 5u64].to_i8().to_f32(),
+                        wr[j + 6u64].to_i8().to_f32(), wr[j + 7u64].to_i8().to_f32(),
+                    ]
+                    let vw: simd<f32, 8> = std.simd.f32x8.from_array(wf)
+                    a0 = std.simd.f32x8.fma(vw, std.simd.f32x8.load_slice(x0, j), a0)
+                    a1 = std.simd.f32x8.fma(vw, std.simd.f32x8.load_slice(x1, j), a1)
+                    a2 = std.simd.f32x8.fma(vw, std.simd.f32x8.load_slice(x2, j), a2)
+                    a3 = std.simd.f32x8.fma(vw, std.simd.f32x8.load_slice(x3, j), a3)
+                    j = j + 8u64
+                }
+                let s0: f32 = std.simd.f32x8.reduce_add(a0)
+                let s1: f32 = std.simd.f32x8.reduce_add(a1)
+                let s2: f32 = std.simd.f32x8.reduce_add(a2)
+                let s3: f32 = std.simd.f32x8.reduce_add(a3)
+                while j < cols {
+                    let wv: f32 = wr[j].to_i8().to_f32()
+                    s0 = s0 + wv * x0[j]; s1 = s1 + wv * x1[j]
+                    s2 = s2 + wv * x2[j]; s3 = s3 + wv * x3[j]
+                    j = j + 1u64
+                }
+                let b: f32 = if l.has_bias { l.bias[r] } else { 0.0f32 }
+                let ws: f32 = lv_s[r]
+                y[y0_off + r] = b + s0 * ws; y[y1_off + r] = b + s1 * ws
+                y[y2_off + r] = b + s2 * ws; y[y3_off + r] = b + s3 * ws
+            }
+            i = i + 4u64
+        }
+        while i < m {
+            let xoff: u64 = i * cols
+            let yoff: u64 = i * rows
+            for r in 0u64..rows {
+                let b: f32 = if l.has_bias { l.bias[r] } else { 0.0f32 }
+                y[yoff + r] = b + dot_i8_f32(lv_q, r * k_pad, x, xoff, cols) * lv_s[r]
+            }
+            i = i + 1u64
+        }
+        return
+    }
+    for i in 0u64..m {
+        let xoff: u64 = i * cols
+        let yoff: u64 = i * rows
+        for r in 0u64..rows {
+            let b: f32 = if l.has_bias { l.bias[r] } else { 0.0f32 }
+            y[yoff + r] = b + dot_i8_f32(lv_q, r * k_pad, x, xoff, cols) * lv_s[r]
+        }
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+fn linear_f32_st(l: Linear, x: [f32], m: u64, mut y: [f32]) {
+    let rows: u64 = l.rows
+    let cols: u64 = l.cols
+    let wf: [f32] = l.f32w.view_of()
+    for i in 0u64..m {
+        let xoff: u64 = i * cols
+        let yoff: u64 = i * rows
+        for r in 0u64..rows {
+            let b: f32 = if l.has_bias { l.bias[r] } else { 0.0f32 }
+            y[yoff + r] = b + dot_f32(wf[r * cols..(r + 1u64) * cols], x[xoff..xoff + cols], cols)
+        }
+    }
+}
+
+pub fn linear_apply_st(l: Linear, x: [f32], m: u64, mut y: [f32]) {
+    if m == 0u64 || l.rows == 0u64 { return }
+    if l.kind == 2u8 { linear_i4_st(l, x, m, mut y) }
+    else if l.kind == 1u8 { linear_i8_st(l, x, m, mut y) }
+    else { linear_f32_st(l, x, m, mut y) }
+}
+
+pub fn linear_apply(l: Linear, x: [f32], m: u64, mut y: [f32]) needs { std.tasks.Tasks } {
+    if m == 0u64 || l.rows == 0u64 { return }
+    let work: u64 = m * l.rows * l.cols
+    if std.tasks.Tasks.width() <= 1u64 || work < 131072u64 || m < 8u64 {
+        linear_apply_st(l, x, m, mut y)
+        return
+    }
+    let rows: u64 = l.rows
+    let cols: u64 = l.cols
+    let chunk_rows: u64 = (m + std.tasks.Tasks.width() - 1u64) / std.tasks.Tasks.width()
+    if chunk_rows < 4u64 { chunk_rows = 4u64 }
+    let chunk_y: u64 = chunk_rows * rows
+    std.tasks.par_for_chunks_mut(mut y, chunk_y) { ci, mut y_blk =>
+        let i0: u64 = ci * chunk_rows
+        let nb: u64 = y_blk.len() / rows
+        linear_apply_st(l, x[i0 * cols..(i0 + nb) * cols], nb, mut y_blk)
+    }
+}
