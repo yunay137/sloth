@@ -1,0 +1,85 @@
+/* tinyasr / tinyvoice: ultra-fast, lightweight on-device speech recognition engine
+ * Drop-in C11 ABI compatible with Telegram's TinyASR (.tzf INT4 Zipformer models).
+ *
+ * Audio: mono float32, 16 kHz, range [-1.0, 1.0].
+ * Returned strings are UTF-8 JSON owned by the object, valid until its next call.
+ */
+#ifndef TINYASR_H
+#define TINYASR_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct tinyasr_models tinyasr_models;
+typedef struct tinyasr_session tinyasr_session;
+typedef struct tinyasr_file tinyasr_file;
+
+/* Library API version (matches tinyasr 10 ABI contract). */
+uint32_t tinyasr_version(void);
+
+/* Active SIMD kernel backend name (e.g. "arm64-neon-dotprod", "x86_64-avx2", "wasm-simd128", "scalar-c11"). */
+const char *tinyvoice_backend_name(void);
+
+/* Load model from memory buffer (.tzf uncompressed INT4 Zipformer). vad may be NULL (uses built-in lightweight VAD). */
+tinyasr_models *tinyasr_load(const uint8_t *asr, size_t asr_len,
+                             const uint8_t *vad, size_t vad_len,
+                             char *err, size_t err_len);
+
+/* Stream-load .tzf directly from disk (never holds raw file buffer alongside packed weights). */
+tinyasr_models *tinyasr_load_file(const char *asr_path, const char *vad_path,
+                                  char *err, size_t err_len);
+
+void tinyasr_free(tinyasr_models *m);
+uint32_t tinyasr_chunk_ms(const tinyasr_models *m);
+uint32_t tinyasr_lang_count(const tinyasr_models *m);
+const char *tinyasr_lang(const tinyasr_models *m, uint32_t i);
+
+/* Parallelism control. Call after tinyasr_load while no session/file is active. */
+typedef void (*tinyasr_task)(void *ctx, size_t i);
+typedef void (*tinyasr_parallel_for)(void *user, size_t n, tinyasr_task task, void *ctx);
+void tinyasr_set_threads(tinyasr_models *m, uint32_t threads);
+void tinyasr_set_parallel_for(tinyasr_models *m, tinyasr_parallel_for parallel_for,
+                              void *user, uint32_t threads);
+
+/* Streaming live recognition session (one language per session).
+ * push / finish return UTF-8 JSON array of events:
+ *   [{"type":"partial","open":[{"text":"...","start":0.12,"end":0.48}],"tail":[]}]
+ *   [{"type":"commit","words":[{"text":"Hello,","start":0.12,"end":0.48}]}]
+ *   [{"type":"eou","at":1.20,"p":0.91}]
+ */
+tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang,
+                                     double (*clock)(void), uint32_t beam,
+                                     int low_cpu, char *err, size_t err_len);
+const char *tinyasr_session_push(tinyasr_session *s, const float *pcm, size_t n);
+const char *tinyasr_session_finish(tinyasr_session *s);
+const char *tinyasr_session_lang(const tinyasr_session *s);
+void tinyasr_session_set_context(tinyasr_session *s, const char *title,
+                                 const char *description, const char *caption,
+                                 float score);
+void tinyasr_session_free(tinyasr_session *s);
+
+/* Full-context file transcription (bounded sliding window for long audio).
+ * tinyasr_file_next returns JSON array of {"text","start","end"} or NULL when more audio is needed.
+ */
+tinyasr_file *tinyasr_file_new(const tinyasr_models *m, const char *lang,
+                               uint32_t beam, char *err, size_t err_len);
+void tinyasr_file_set_context(tinyasr_file *f, const char *title,
+                              const char *description, const char *caption,
+                              float score);
+void tinyasr_file_push(tinyasr_file *f, const float *pcm, size_t n);
+void tinyasr_file_finish(tinyasr_file *f);
+const char *tinyasr_file_lang(const tinyasr_file *f);
+const char *tinyasr_file_next(tinyasr_file *f);
+float tinyasr_file_progress(const tinyasr_file *f);
+float tinyasr_file_position(const tinyasr_file *f);
+void tinyasr_file_free(tinyasr_file *f);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* TINYASR_H */

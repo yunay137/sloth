@@ -1,0 +1,12 @@
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+tinyvoice
+test_kernels
+*.tzf
+*.tzf.gz
+*.wav
+mobile/android/build_arm64/
+mobile/ios/build/

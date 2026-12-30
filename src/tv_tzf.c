@@ -1,0 +1,1092 @@
+#include "tv_internal.h"
+
+/* ---------- Hash-free simple dynamic tensor index (<= 1000 tensors) ---------- */
+typedef struct {
+    char *name;
+    uint8_t kind;     /* 0 = f32, 1 = int */
+    uint8_t ndim;
+    uint32_t dims[6];
+    uint8_t bits;
+    uint32_t group;
+    uint8_t scale_type; /* 0 = f32, 1 = f16 */
+    size_t row_pad;
+    size_t n_groups;
+    uint64_t raw_off;
+    size_t raw_len;
+    uint64_t scale_off;
+    size_t scale_len;
+    int taken;
+} tzf_meta;
+
+typedef struct {
+    char *key;
+    int32_t val;
+} tzf_cfg_kv;
+
+typedef struct {
+    char *key;
+    char *val;
+} tzf_txt_kv;
+
+typedef struct {
+    FILE *fp;
+    const uint8_t *mem;
+    size_t mem_len;
+    uint64_t pos;
+    uint64_t total_len;
+} tzf_src;
+
+static int src_read_at(tzf_src *s, uint64_t off, void *dst, size_t len) {
+    if (off > s->total_len || len > s->total_len - off) return 0;
+    if (s->mem) {
+        memcpy(dst, s->mem + off, len);
+        return 1;
+    }
+    if (fseeko(s->fp, (off_t)off, SEEK_SET) != 0) return 0;
+    return fread(dst, 1, len, s->fp) == len;
+}
+
+static int src_read(tzf_src *s, void *dst, size_t len) {
+    if (s->pos > s->total_len || len > s->total_len - s->pos) return 0;
+    if (s->mem) {
+        memcpy(dst, s->mem + s->pos, len);
+    } else {
+        if (fread(dst, 1, len, s->fp) != len) return 0;
+    }
+    s->pos += len;
+    return 1;
+}
+
+static int src_skip(tzf_src *s, size_t len, uint64_t *out_off) {
+    if (s->pos > s->total_len || len > s->total_len - s->pos) return 0;
+    if (out_off) *out_off = s->pos;
+    if (!s->mem) {
+        if (fseeko(s->fp, (off_t)len, SEEK_CUR) != 0) return 0;
+    }
+    s->pos += len;
+    return 1;
+}
+
+static int src_align4(tzf_src *s) {
+    size_t pad = (size_t)((4 - (s->pos & 3)) & 3);
+    if (pad == 0) return 1;
+    return src_skip(s, pad, NULL);
+}
+
+static int read_u8(tzf_src *s, uint8_t *v) { return src_read(s, v, 1); }
+static int read_u16(tzf_src *s, uint16_t *v) {
+    uint8_t b[2];
+    if (!src_read(s, b, 2)) return 0;
+    *v = (uint16_t)b[0] | ((uint16_t)b[1] << 8);
+    return 1;
+}
+static int read_u32(tzf_src *s, uint32_t *v) {
+    uint8_t b[4];
+    if (!src_read(s, b, 4)) return 0;
+    *v = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+    return 1;
+}
+static int read_i32(tzf_src *s, int32_t *v) {
+    uint32_t u;
+    if (!read_u32(s, &u)) return 0;
+    memcpy(v, &u, 4);
+    return 1;
+}
+static char *read_str(tzf_src *s) {
+    uint16_t n = 0;
+    if (!read_u16(s, &n)) return NULL;
+    char *p = (char *)tv_malloc((size_t)n + 1);
+    if (n > 0 && !src_read(s, p, n)) {
+        free(p);
+        return NULL;
+    }
+    p[n] = '\0';
+    return p;
+}
+
+typedef struct {
+    tzf_src src;
+    tzf_cfg_kv *cfg;
+    int n_cfg;
+    tzf_txt_kv *txt;
+    int n_txt;
+    tzf_meta *tensors;
+    int n_tensors;
+    char **pieces;
+    int n_pieces;
+} tzf_file;
+
+static void tzf_close(tzf_file *f) {
+    for (int i = 0; i < f->n_cfg; i++) free(f->cfg[i].key);
+    free(f->cfg);
+    for (int i = 0; i < f->n_txt; i++) { free(f->txt[i].key); free(f->txt[i].val); }
+    free(f->txt);
+    for (int i = 0; i < f->n_tensors; i++) free(f->tensors[i].name);
+    free(f->tensors);
+    for (int i = 0; i < f->n_pieces; i++) free(f->pieces[i]);
+    free(f->pieces);
+    if (f->src.fp) fclose(f->src.fp);
+    memset(f, 0, sizeof(*f));
+}
+
+static int cfg_get(const tzf_file *f, const char *key, int32_t *out) {
+    for (int i = 0; i < f->n_cfg; i++) {
+        if (strcmp(f->cfg[i].key, key) == 0) { *out = f->cfg[i].val; return 1; }
+    }
+    return 0;
+}
+
+static const char *txt_get(const tzf_file *f, const char *key) {
+    for (int i = 0; i < f->n_txt; i++) {
+        if (strcmp(f->txt[i].key, key) == 0) return f->txt[i].val;
+    }
+    return NULL;
+}
+
+static tzf_meta *find_tensor(tzf_file *f, const char *name) {
+    for (int i = 0; i < f->n_tensors; i++) {
+        if (strcmp(f->tensors[i].name, name) == 0) return &f->tensors[i];
+    }
+    return NULL;
+}
+
+static char *tv_strdup(const char *s) {
+    if (!s) return NULL;
+    size_t n = strlen(s);
+    char *p = (char *)tv_malloc(n + 1);
+    memcpy(p, s, n + 1);
+    return p;
+}
+
+static float *read_scales_f32(tzf_file *f, const tzf_meta *t, size_t count) {
+    float *sc = (float *)tv_malloc(count * sizeof(float));
+    if (t->scale_type == 1) {
+        uint8_t *buf = (uint8_t *)tv_malloc(count * 2);
+        if (!src_read_at(&f->src, t->scale_off, buf, count * 2)) { free(buf); free(sc); return NULL; }
+        for (size_t i = 0; i < count; i++) {
+            uint16_t h = (uint16_t)buf[i * 2] | ((uint16_t)buf[i * 2 + 1] << 8);
+            sc[i] = tv_f16_to_f32(h);
+        }
+        free(buf);
+    } else {
+        if (!src_read_at(&f->src, t->scale_off, sc, count * 4)) { free(sc); return NULL; }
+    }
+    return sc;
+}
+
+static size_t meta_numel(const tzf_meta *t) {
+    size_t n = 1;
+    for (int i = 0; i < t->ndim; i++) n *= t->dims[i];
+    return n;
+}
+
+static float *load_tensor_f32(tzf_file *f, const char *name, size_t expect_len) {
+    tzf_meta *t = find_tensor(f, name);
+    if (!t) return NULL;
+    size_t numel = meta_numel(t);
+    if (expect_len && numel != expect_len) return NULL;
+    float *out = (float *)tv_malloc(numel * sizeof(float));
+    if (t->kind == 0) {
+        if (!src_read_at(&f->src, t->raw_off, out, numel * sizeof(float))) { free(out); return NULL; }
+        return out;
+    }
+    size_t rows = t->dims[0];
+    size_t cols = numel / rows;
+    uint8_t *raw = (uint8_t *)tv_malloc(t->raw_len);
+    float *sc = read_scales_f32(f, t, rows * t->n_groups);
+    if (!sc || !src_read_at(&f->src, t->raw_off, raw, t->raw_len)) {
+        free(raw); free(sc); free(out); return NULL;
+    }
+    size_t row_bytes = t->bits == 4 ? (t->row_pad >> 1) : t->row_pad;
+    for (size_t r = 0; r < rows; r++) {
+        const uint8_t *rp = raw + r * row_bytes;
+        const float *sr = sc + r * t->n_groups;
+        for (size_t c = 0; c < cols; c++) {
+            int qv;
+            if (t->bits == 4) {
+                uint8_t byte = rp[c >> 1];
+                qv = (int)((c & 1) ? (byte >> 4) : (byte & 0x0f)) - 8;
+            } else {
+                qv = (int)((int8_t)rp[c]);
+            }
+            out[r * cols + c] = (float)qv * sr[c / t->group];
+        }
+    }
+    free(raw);
+    free(sc);
+    return out;
+}
+
+static float *transpose_2d(const float *src, int rows, int cols) {
+    float *dst = (float *)tv_malloc((size_t)rows * (size_t)cols * sizeof(float));
+    for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < cols; c++) {
+            dst[(size_t)c * rows + r] = src[(size_t)r * cols + c];
+        }
+    }
+    free((void *)src);
+    return dst;
+}
+
+static int load_linear_named(tzf_file *f, const char *wname, const char *bname,
+                             int expect_n, int expect_k, tv_linear *out) {
+    memset(out, 0, sizeof(*out));
+    tzf_meta *t = find_tensor(f, wname);
+    if (!t || t->ndim < 2) return 0;
+    int rows = (int)t->dims[0];
+    int cols = (int)(meta_numel(t) / t->dims[0]);
+    if (expect_n > 0 && rows != expect_n) return 0;
+    if (expect_k > 0 && cols != expect_k) return 0;
+
+    out->rows = rows;
+    out->cols = cols;
+    if (t->kind == 1 && (t->bits == 4 || t->bits == 8)) {
+        out->kind = t->bits == 4 ? TV_W_I4 : TV_W_I8;
+        out->k_pad = (int)t->row_pad;
+        out->group = (int)t->group;
+        out->n_groups = (int)t->n_groups;
+        out->q = (uint8_t *)tv_malloc(t->raw_len);
+        if (!src_read_at(&f->src, t->raw_off, out->q, t->raw_len)) return 0;
+        out->s = read_scales_f32(f, t, (size_t)rows * t->n_groups);
+        if (!out->s) { tv_linear_free(out); return 0; }
+    } else {
+        out->kind = TV_W_F32;
+        out->k_pad = cols;
+        out->group = cols;
+        out->n_groups = 1;
+        out->f32 = load_tensor_f32(f, wname, (size_t)rows * cols);
+        if (!out->f32) return 0;
+    }
+    if (bname) {
+        out->bias = load_tensor_f32(f, bname, (size_t)rows);
+        if (!out->bias) { tv_linear_free(out); return 0; }
+    }
+    return 1;
+}
+
+static int load_linear(tzf_file *f, const char *prefix, int has_bias,
+                       int expect_n, int expect_k, tv_linear *out) {
+    char wn[256], bn[256];
+    snprintf(wn, sizeof(wn), "%s.weight", prefix);
+    if (has_bias) snprintf(bn, sizeof(bn), "%s.bias", prefix);
+    return load_linear_named(f, wn, has_bias ? bn : NULL, expect_n, expect_k, out);
+}
+
+/* Load 3x3 Conv2d (cout, cin, 3, 3) into Linear with tap-major columns: col (a*3+b)*cin + ci = ci*9 + a*3 + b */
+static int load_conv_linear(tzf_file *f, const char *prefix, int cout, int cin, tv_linear *out) {
+    memset(out, 0, sizeof(*out));
+    char wn[256], bn[256];
+    snprintf(wn, sizeof(wn), "%s.weight", prefix);
+    snprintf(bn, sizeof(bn), "%s.bias", prefix);
+    int kk = 9 * cin;
+    tzf_meta *t = find_tensor(f, wn);
+    if (!t || meta_numel(t) != (size_t)cout * kk) return 0;
+    out->rows = cout;
+    out->cols = kk;
+    out->k_pad = kk;
+    out->group = kk;
+    out->n_groups = 1;
+    if (t->kind == 1 && t->bits == 8 && t->n_groups == 1) {
+        uint8_t *raw = (uint8_t *)tv_malloc((size_t)cout * kk);
+        if (!src_read_at(&f->src, t->raw_off, raw, (size_t)cout * kk)) { free(raw); return 0; }
+        uint8_t *perm = (uint8_t *)tv_malloc((size_t)cout * kk);
+        for (int o = 0; o < cout; o++) {
+            for (int a = 0; a < 3; a++) {
+                for (int b = 0; b < 3; b++) {
+                    for (int ci = 0; ci < cin; ci++) {
+                        perm[o * kk + (a * 3 + b) * cin + ci] = raw[o * kk + ci * 9 + a * 3 + b];
+                    }
+                }
+            }
+        }
+        free(raw);
+        out->kind = TV_W_I8;
+        out->q = perm;
+        out->s = read_scales_f32(f, t, (size_t)cout);
+        if (!out->s) { tv_linear_free(out); return 0; }
+    } else {
+        float *raw = load_tensor_f32(f, wn, (size_t)cout * kk);
+        if (!raw) return 0;
+        float *perm = (float *)tv_malloc((size_t)cout * kk * sizeof(float));
+        for (int o = 0; o < cout; o++) {
+            for (int a = 0; a < 3; a++) {
+                for (int b = 0; b < 3; b++) {
+                    for (int ci = 0; ci < cin; ci++) {
+                        perm[o * kk + (a * 3 + b) * cin + ci] = raw[o * kk + ci * 9 + a * 3 + b];
+                    }
+                }
+            }
+        }
+        free(raw);
+        out->kind = TV_W_F32;
+        out->f32 = perm;
+    }
+    out->bias = load_tensor_f32(f, bn, (size_t)cout);
+    if (!out->bias) { tv_linear_free(out); return 0; }
+    return 1;
+}
+
+static int load_bias_norm(tzf_file *f, const char *prefix, int dim, tv_bias_norm *bn) {
+    char bn_name[256], ls_name[256];
+    snprintf(bn_name, sizeof(bn_name), "%s.bias", prefix);
+    snprintf(ls_name, sizeof(ls_name), "%s.log_scale", prefix);
+    bn->bias = load_tensor_f32(f, bn_name, (size_t)dim);
+    float *ls = load_tensor_f32(f, ls_name, 1);
+    if (!bn->bias || !ls) { free(bn->bias); free(ls); bn->bias = NULL; return 0; }
+    bn->scale = expf(ls[0]);
+    bn->dim = dim;
+    free(ls);
+    return 1;
+}
+
+static float *softmax_vec(const float *b, int n) {
+    float *e = (float *)tv_malloc((size_t)n * sizeof(float));
+    memcpy(e, b, (size_t)n * sizeof(float));
+    tv_softmax_inplace(e, (size_t)n);
+    return e;
+}
+
+static int parse_tzf_header(tzf_file *f, char *err, size_t err_len) {
+    uint8_t magic[4];
+    if (!src_read(&f->src, magic, 4)) {
+        tv_set_err(err, err_len, "model file: truncated header");
+        return 0;
+    }
+    int ver = 0;
+    if (memcmp(magic, "TZF", 3) == 0 && magic[3] >= '1' && magic[3] <= '7') {
+        ver = magic[3] - '0';
+    } else {
+        tv_set_err(err, err_len, "model file: unsupported magic (expected TZF1..TZF7)");
+        return 0;
+    }
+
+    uint32_t n_cfg = 0;
+    if (!read_u32(&f->src, &n_cfg) || n_cfg > 4096) {
+        tv_set_err(err, err_len, "model file: bad config count");
+        return 0;
+    }
+    f->n_cfg = (int)n_cfg;
+    f->cfg = (tzf_cfg_kv *)tv_calloc(n_cfg, sizeof(tzf_cfg_kv));
+    for (uint32_t i = 0; i < n_cfg; i++) {
+        f->cfg[i].key = read_str(&f->src);
+        if (!f->cfg[i].key || !read_i32(&f->src, &f->cfg[i].val)) {
+            tv_set_err(err, err_len, "model file: corrupted config entry");
+            return 0;
+        }
+    }
+
+    if (ver >= 3) {
+        uint32_t n_txt = 0;
+        if (!read_u32(&f->src, &n_txt) || n_txt > 4096) {
+            tv_set_err(err, err_len, "model file: bad text setting count");
+            return 0;
+        }
+        f->n_txt = (int)n_txt;
+        f->txt = (tzf_txt_kv *)tv_calloc(n_txt, sizeof(tzf_txt_kv));
+        for (uint32_t i = 0; i < n_txt; i++) {
+            f->txt[i].key = read_str(&f->src);
+            f->txt[i].val = read_str(&f->src);
+            if (!f->txt[i].key || !f->txt[i].val) {
+                tv_set_err(err, err_len, "model file: corrupted text setting");
+                return 0;
+            }
+        }
+    }
+
+    uint32_t n_t = 0;
+    if (!read_u32(&f->src, &n_t) || n_t > 65536) {
+        tv_set_err(err, err_len, "model file: bad tensor count");
+        return 0;
+    }
+    f->n_tensors = (int)n_t;
+    f->tensors = (tzf_meta *)tv_calloc(n_t, sizeof(tzf_meta));
+    for (uint32_t i = 0; i < n_t; i++) {
+        tzf_meta *tm = &f->tensors[i];
+        tm->name = read_str(&f->src);
+        if (!tm->name || !read_u8(&f->src, &tm->kind) || !read_u8(&f->src, &tm->ndim) || tm->ndim > 6) {
+            tv_set_err(err, err_len, "model file: corrupted tensor header");
+            return 0;
+        }
+        size_t numel = 1;
+        for (int d = 0; d < tm->ndim; d++) {
+            if (!read_u32(&f->src, &tm->dims[d])) {
+                tv_set_err(err, err_len, "model file: truncated tensor dims");
+                return 0;
+            }
+            numel *= tm->dims[d];
+        }
+        if (tm->kind == 0) {
+            if (!src_align4(&f->src)) { tv_set_err(err, err_len, "model file: truncated align"); return 0; }
+            tm->raw_len = numel * 4;
+            if (!src_skip(&f->src, tm->raw_len, &tm->raw_off)) {
+                tv_set_err(err, err_len, "model file: truncated tensor data");
+                return 0;
+            }
+        } else if (tm->kind == 1) {
+            if (!read_u8(&f->src, &tm->bits) || !read_u32(&f->src, &tm->group) || !read_u8(&f->src, &tm->scale_type) ||
+                tm->ndim == 0 || tm->dims[0] == 0 || tm->group == 0) {
+                tv_set_err(err, err_len, "model file: invalid quantized tensor metadata");
+                return 0;
+            }
+            if (!src_align4(&f->src)) { tv_set_err(err, err_len, "model file: truncated align"); return 0; }
+            size_t rows = tm->dims[0];
+            size_t cols = numel / rows;
+            tm->n_groups = (cols + tm->group - 1) / tm->group;
+            tm->row_pad = tm->n_groups * tm->group;
+            size_t total = rows * tm->row_pad;
+            if (tm->bits == 4) tm->raw_len = (total + 1) / 2;
+            else if (tm->bits == 8) tm->raw_len = total;
+            else { tv_set_err(err, err_len, "model file: unsupported int width"); return 0; }
+            if (!src_skip(&f->src, tm->raw_len, &tm->raw_off)) {
+                tv_set_err(err, err_len, "model file: truncated quantized codes");
+                return 0;
+            }
+            if (!src_align4(&f->src)) { tv_set_err(err, err_len, "model file: truncated align"); return 0; }
+            tm->scale_len = rows * tm->n_groups * (tm->scale_type == 1 ? 2 : 4);
+            if (!src_skip(&f->src, tm->scale_len, &tm->scale_off)) {
+                tv_set_err(err, err_len, "model file: truncated scales");
+                return 0;
+            }
+        } else {
+            tv_set_err(err, err_len, "model file: unknown tensor kind");
+            return 0;
+        }
+    }
+
+    uint32_t n_p = 0;
+    if (!read_u32(&f->src, &n_p) || n_p > 1000000) {
+        tv_set_err(err, err_len, "model file: bad token count");
+        return 0;
+    }
+    f->n_pieces = (int)n_p;
+    f->pieces = (char **)tv_calloc(n_p, sizeof(char *));
+    for (uint32_t i = 0; i < n_p; i++) {
+        f->pieces[i] = read_str(&f->src);
+        if (!f->pieces[i]) {
+            tv_set_err(err, err_len, "model file: truncated token piece");
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static uint32_t utf8_decode_one(const char *s, size_t *pos) {
+    const unsigned char *u = (const unsigned char *)s;
+    size_t i = *pos;
+    if (u[i] == 0) return 0;
+    if (u[i] < 0x80) { *pos = i + 1; return u[i]; }
+    if ((u[i] & 0xE0) == 0xC0 && u[i + 1]) {
+        *pos = i + 2;
+        return ((uint32_t)(u[i] & 0x1F) << 6) | (u[i + 1] & 0x3F);
+    }
+    if ((u[i] & 0xF0) == 0xE0 && u[i + 1] && u[i + 2]) {
+        *pos = i + 3;
+        return ((uint32_t)(u[i] & 0x0F) << 12) | ((uint32_t)(u[i + 1] & 0x3F) << 6) | (u[i + 2] & 0x3F);
+    }
+    if ((u[i] & 0xF8) == 0xF0 && u[i + 1] && u[i + 2] && u[i + 3]) {
+        *pos = i + 4;
+        return ((uint32_t)(u[i] & 0x07) << 18) | ((uint32_t)(u[i + 1] & 0x3F) << 12) |
+               ((uint32_t)(u[i + 2] & 0x3F) << 6) | (u[i + 3] & 0x3F);
+    }
+    *pos = i + 1;
+    return u[i];
+}
+
+static int str_has_char(const char *haystack, uint32_t cp) {
+    if (!haystack || cp == 0) return 0;
+    size_t p = 0;
+    while (haystack[p]) {
+        if (utf8_decode_one(haystack, &p) == cp) return 1;
+    }
+    return 0;
+}
+
+static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_len) {
+    int32_t arch = 0;
+    cfg_get(f, "arch", &arch);
+    const char *arch_txt = txt_get(f, "arch");
+    if (arch == 1 || (arch_txt && strcmp(arch_txt, "zapformer") == 0)) {
+        tv_set_err(err, err_len, "zapformer arch is not yet enabled in tinyvoice v1 (use Zipformer2 .tzf models)");
+        return NULL;
+    }
+
+    int32_t n_stacks = 0, pos_dim = 0, left = 0, chunk = 0, context = 0, n_langs = 0, shared = 0, lang_size = 0;
+    if (!cfg_get(f, "n_stacks", &n_stacks) || n_stacks < 1 || n_stacks > 16 ||
+        !cfg_get(f, "pos_dim", &pos_dim) ||
+        !cfg_get(f, "left_context", &left) ||
+        !cfg_get(f, "chunk", &chunk) ||
+        !cfg_get(f, "context", &context) ||
+        !cfg_get(f, "n_langs", &n_langs) || n_langs < 1 || n_langs > 256 ||
+        !cfg_get(f, "shared", &shared) ||
+        !cfg_get(f, "lang_size", &lang_size)) {
+        tv_set_err(err, err_len, "model file: missing required Zipformer config");
+        return NULL;
+    }
+
+    tinyasr_models *m = (tinyasr_models *)tv_calloc(1, sizeof(*m));
+    m->n_stacks = n_stacks;
+    m->pos_dim = pos_dim;
+    m->left = left;
+    m->chunk = chunk;
+    m->context = context;
+    m->n_langs = n_langs;
+    m->stacks = (tv_stack *)tv_calloc((size_t)n_stacks, sizeof(tv_stack));
+    tv_fbank_init(&m->fb);
+    m->pool = tv_pool_create(1);
+
+    for (int s = 0; s < n_stacks; s++) {
+        char k[64];
+        int32_t dim, nl, ds, heads, qd, pd, kernel;
+        snprintf(k, sizeof(k), "encoder_dim.%d", s); if (!cfg_get(f, k, &dim)) goto fail;
+        snprintf(k, sizeof(k), "num_encoder_layers.%d", s); if (!cfg_get(f, k, &nl)) goto fail;
+        snprintf(k, sizeof(k), "downsampling_factor.%d", s); if (!cfg_get(f, k, &ds)) goto fail;
+        snprintf(k, sizeof(k), "num_heads.%d", s); if (!cfg_get(f, k, &heads)) goto fail;
+        snprintf(k, sizeof(k), "query_head_dim.%d", s); if (!cfg_get(f, k, &qd)) goto fail;
+        snprintf(k, sizeof(k), "pos_head_dim.%d", s); if (!cfg_get(f, k, &pd)) goto fail;
+        snprintf(k, sizeof(k), "cnn_module_kernel.%d", s); if (!cfg_get(f, k, &kernel)) goto fail;
+
+        tv_stack *st = &m->stacks[s];
+        st->dim = dim;
+        st->ds = ds;
+        st->n_layers = nl;
+        st->layers = (tv_layer *)tv_calloc((size_t)nl, sizeof(tv_layer));
+        int half = kernel / 2 + 1;
+        int hid = 3 * dim / 4;
+
+        char base[128];
+        snprintf(base, sizeof(base), "encoder.encoders.%d%s", s, ds == 1 ? "" : ".encoder");
+
+        for (int l = 0; l < nl; l++) {
+            tv_layer *ly = &st->layers[l];
+            char p[192], sub[256];
+            snprintf(p, sizeof(p), "%s.layers.%d", base, l);
+
+            snprintf(sub, sizeof(sub), "%s.self_attn_weights.in_proj", p);
+            if (!load_linear(f, sub, 1, 2 * heads * qd + heads * pd, dim, &ly->attn.in_proj)) goto fail;
+            snprintf(sub, sizeof(sub), "%s.self_attn_weights.linear_pos", p);
+            if (!load_linear(f, sub, 0, heads * pd, pos_dim, &ly->attn.pos)) goto fail;
+            ly->attn.heads = heads; ly->attn.qd = qd; ly->attn.pd = pd;
+
+            const char *ff_names[3] = { "feed_forward1", "feed_forward2", "feed_forward3" };
+            tv_ff *ffs[3] = { &ly->ff1, &ly->ff2, &ly->ff3 };
+            for (int fi = 0; fi < 3; fi++) {
+                snprintf(sub, sizeof(sub), "%s.%s.in_proj", p, ff_names[fi]);
+                if (!load_linear(f, sub, 1, 0, dim, &ffs[fi]->inp)) goto fail;
+                snprintf(sub, sizeof(sub), "%s.%s.out_proj", p, ff_names[fi]);
+                if (!load_linear(f, sub, 1, dim, ffs[fi]->inp.rows, &ffs[fi]->out)) goto fail;
+            }
+
+            snprintf(sub, sizeof(sub), "%s.nonlin_attention.in_proj", p);
+            if (!load_linear(f, sub, 1, 3 * hid, dim, &ly->nonlin.inp)) goto fail;
+            snprintf(sub, sizeof(sub), "%s.nonlin_attention.out_proj", p);
+            if (!load_linear(f, sub, 1, dim, hid, &ly->nonlin.out)) goto fail;
+            ly->nonlin.hid = hid;
+
+            const char *sa_names[2] = { "self_attn1", "self_attn2" };
+            tv_self_attn *sas[2] = { &ly->sa1, &ly->sa2 };
+            for (int si = 0; si < 2; si++) {
+                snprintf(sub, sizeof(sub), "%s.%s.in_proj", p, sa_names[si]);
+                if (!load_linear(f, sub, 1, 0, dim, &sas[si]->inp)) goto fail;
+                snprintf(sub, sizeof(sub), "%s.%s.out_proj", p, sa_names[si]);
+                if (!load_linear(f, sub, 1, dim, sas[si]->inp.rows, &sas[si]->out)) goto fail;
+                sas[si]->heads = heads;
+            }
+
+            const char *cm_names[2] = { "conv_module1", "conv_module2" };
+            tv_conv_mod *cms[2] = { &ly->conv1, &ly->conv2 };
+            for (int ci = 0; ci < 2; ci++) {
+                tv_conv_mod *cm = cms[ci];
+                cm->dim = dim; cm->kernel = kernel; cm->half = half;
+                snprintf(sub, sizeof(sub), "%s.%s.in_proj", p, cm_names[ci]);
+                if (!load_linear(f, sub, 1, 2 * dim, dim, &cm->inp)) goto fail;
+                snprintf(sub, sizeof(sub), "%s.%s.out_proj", p, cm_names[ci]);
+                if (!load_linear(f, sub, 1, dim, dim, &cm->out)) goto fail;
+
+                snprintf(sub, sizeof(sub), "%s.%s.depthwise_conv.causal_conv.weight", p, cm_names[ci]);
+                float *cw = load_tensor_f32(f, sub, (size_t)dim * half);
+                if (!cw) goto fail;
+                cm->causal_w = transpose_2d(cw, dim, half);
+
+                snprintf(sub, sizeof(sub), "%s.%s.depthwise_conv.causal_conv.bias", p, cm_names[ci]);
+                cm->causal_b = load_tensor_f32(f, sub, (size_t)dim);
+                if (!cm->causal_b) goto fail;
+
+                snprintf(sub, sizeof(sub), "%s.%s.depthwise_conv.chunkwise_conv.weight", p, cm_names[ci]);
+                float *kw = load_tensor_f32(f, sub, (size_t)dim * kernel);
+                if (!kw) goto fail;
+                cm->chunk_w = transpose_2d(kw, dim, kernel);
+
+                snprintf(sub, sizeof(sub), "%s.%s.depthwise_conv.chunkwise_conv.bias", p, cm_names[ci]);
+                cm->chunk_b = load_tensor_f32(f, sub, (size_t)dim);
+                if (!cm->chunk_b) goto fail;
+
+                snprintf(sub, sizeof(sub), "%s.%s.depthwise_conv.chunkwise_conv_scale", p, cm_names[ci]);
+                float *sc = load_tensor_f32(f, sub, (size_t)2 * dim * kernel);
+                if (!sc) goto fail;
+                cm->scale = (float *)tv_malloc((size_t)2 * kernel * dim * sizeof(float));
+                for (int h_ = 0; h_ < 2; h_++) {
+                    for (int dd = 0; dd < dim; dd++) {
+                        for (int kk = 0; kk < kernel; kk++) {
+                            cm->scale[(h_ * kernel + kk) * dim + dd] = sc[(h_ * dim + dd) * kernel + kk];
+                        }
+                    }
+                }
+                free(sc);
+            }
+
+            snprintf(sub, sizeof(sub), "%s.norm", p);
+            if (!load_bias_norm(f, sub, dim, &ly->norm)) goto fail;
+            snprintf(sub, sizeof(sub), "%s.bypass.bypass_scale", p);
+            ly->bypass = load_tensor_f32(f, sub, (size_t)dim);
+            snprintf(sub, sizeof(sub), "%s.bypass_mid.bypass_scale", p);
+            ly->bypass_mid = load_tensor_f32(f, sub, (size_t)dim);
+            if (!ly->bypass || !ly->bypass_mid) goto fail;
+        }
+        if (ds > 1) {
+            char sub[192];
+            snprintf(sub, sizeof(sub), "encoder.encoders.%d.downsample.bias", s);
+            float *db = load_tensor_f32(f, sub, (size_t)ds);
+            if (!db) goto fail;
+            st->down = softmax_vec(db, ds);
+            free(db);
+            snprintf(sub, sizeof(sub), "encoder.encoders.%d.out_combiner.bypass_scale", s);
+            st->combine = load_tensor_f32(f, sub, (size_t)dim);
+            if (!st->combine) goto fail;
+        }
+        if (dim > m->enc_dim) m->enc_dim = dim;
+    }
+    m->d0 = m->stacks[0].dim;
+
+    /* encoder.downsample_output.bias */
+    tzf_meta *odm = find_tensor(f, "encoder.downsample_output.bias");
+    if (!odm) goto fail;
+    m->out_down_len = (int)meta_numel(odm);
+    float *odb = load_tensor_f32(f, "encoder.downsample_output.bias", (size_t)m->out_down_len);
+    if (!odb) goto fail;
+    m->out_down = softmax_vec(odb, m->out_down_len);
+    free(odb);
+
+    /* Front-end subsampling + ConvNeXt */
+    if (!load_conv_linear(f, "encoder_embed.conv.0", 8, 1, &m->embed.c0)) goto fail;
+    if (!load_conv_linear(f, "encoder_embed.conv.4", 32, 8, &m->embed.c1)) goto fail;
+    if (!load_conv_linear(f, "encoder_embed.conv.7", TV_SUB_C3, 32, &m->embed.c2)) goto fail;
+    float *dww = load_tensor_f32(f, "encoder_embed.convnext.depthwise_conv.weight", TV_SUB_C3 * 49);
+    if (!dww) goto fail;
+    m->embed.dw_w = transpose_2d(dww, TV_SUB_C3, 49);
+    m->embed.dw_b = load_tensor_f32(f, "encoder_embed.convnext.depthwise_conv.bias", TV_SUB_C3);
+    if (!m->embed.dw_b) goto fail;
+    if (!load_linear(f, "encoder_embed.convnext.pointwise_conv1", 1, 0, TV_SUB_C3, &m->embed.pw1)) goto fail;
+    if (!load_linear(f, "encoder_embed.convnext.pointwise_conv2", 1, TV_SUB_C3, m->embed.pw1.rows, &m->embed.pw2)) goto fail;
+
+    /* encoder_embed.out.weight permuted from (c, f) -> (f, c) */
+    {
+        int ok = TV_SUB_FW * TV_SUB_C3;
+        tzf_meta *ot = find_tensor(f, "encoder_embed.out.weight");
+        if (!ot || (int)ot->dims[0] != m->d0 || (int)(meta_numel(ot) / ot->dims[0]) != ok) goto fail;
+        tv_linear *eo = &m->embed.out;
+        eo->rows = m->d0; eo->cols = ok; eo->k_pad = ok; eo->group = ok; eo->n_groups = 1;
+        if (ot->kind == 1 && ot->bits == 8 && ot->n_groups == 1) {
+            uint8_t *raw = (uint8_t *)tv_malloc((size_t)m->d0 * ok);
+            if (!src_read_at(&f->src, ot->raw_off, raw, (size_t)m->d0 * ok)) { free(raw); goto fail; }
+            uint8_t *perm = (uint8_t *)tv_malloc((size_t)m->d0 * ok);
+            for (int r = 0; r < m->d0; r++) {
+                for (int p = 0; p < ok; p++) {
+                    int src_p = (p % TV_SUB_C3) * TV_SUB_FW + (p / TV_SUB_C3);
+                    perm[r * ok + p] = raw[r * ok + src_p];
+                }
+            }
+            free(raw);
+            eo->kind = TV_W_I8;
+            eo->q = perm;
+            eo->s = read_scales_f32(f, ot, (size_t)m->d0);
+            if (!eo->s) goto fail;
+        } else {
+            float *raw = load_tensor_f32(f, "encoder_embed.out.weight", (size_t)m->d0 * ok);
+            if (!raw) goto fail;
+            float *perm = (float *)tv_malloc((size_t)m->d0 * ok * sizeof(float));
+            for (int r = 0; r < m->d0; r++) {
+                for (int p = 0; p < ok; p++) {
+                    int src_p = (p % TV_SUB_C3) * TV_SUB_FW + (p / TV_SUB_C3);
+                    perm[r * ok + p] = raw[r * ok + src_p];
+                }
+            }
+            free(raw);
+            eo->kind = TV_W_F32;
+            eo->f32 = perm;
+        }
+        eo->bias = load_tensor_f32(f, "encoder_embed.out.bias", (size_t)m->d0);
+        if (!eo->bias) goto fail;
+    }
+    if (!load_bias_norm(f, "encoder_embed.out_norm", m->d0, &m->embed.norm)) goto fail;
+
+    /* Languages */
+    m->langs = (tv_lang_info *)tv_calloc((size_t)n_langs, sizeof(tv_lang_info));
+    for (int k = 0; k < n_langs; k++) {
+        char key[64];
+        snprintf(key, sizeof(key), "lang.%d", k);
+        const char *code = txt_get(f, key);
+        m->langs[k].code = tv_strdup(code ? code : "en");
+        snprintf(key, sizeof(key), "lang.%d.full_stop", k);
+        m->langs[k].full_stop = tv_strdup(txt_get(f, key) ? txt_get(f, key) : ".");
+        snprintf(key, sizeof(key), "lang.%d.own", k);
+        m->langs[k].own = tv_strdup(txt_get(f, key) ? txt_get(f, key) : "");
+        snprintf(key, sizeof(key), "lang.%d.ends", k);
+        m->langs[k].ends = tv_strdup(txt_get(f, key) ? txt_get(f, key) : "");
+        snprintf(key, sizeof(key), "lang.%d.trim", k);
+        m->langs[k].trim = tv_strdup(txt_get(f, key) ? txt_get(f, key) : "");
+        snprintf(key, sizeof(key), "lang.%d.units", k);
+        const char *u = txt_get(f, key);
+        m->langs[k].units_mode = (u && strcmp(u, "char") == 0) ? 1 : 0;
+    }
+
+    /* Language embeddings */
+    tzf_meta *let = find_tensor(f, "lang_embed.weight");
+    if (!let) goto fail;
+    float *le = load_tensor_f32(f, "lang_embed.weight", meta_numel(let));
+    if (!le || meta_numel(let) < (size_t)n_langs * m->d0) { free(le); goto fail; }
+    m->lang_vec = (float **)tv_calloc((size_t)n_langs, sizeof(float *));
+    for (int k = 0; k < n_langs; k++) {
+        m->lang_vec[k] = (float *)tv_malloc((size_t)m->d0 * sizeof(float));
+        memcpy(m->lang_vec[k], le + (size_t)k * m->d0, (size_t)m->d0 * sizeof(float));
+    }
+    free(le);
+
+    /* Decoder embedding */
+    tzf_meta *det = find_tensor(f, "decoder.embedding.weight");
+    if (!det || det->ndim < 2) goto fail;
+    int dvocab = (int)det->dims[0];
+    int dec_dim = (int)(meta_numel(det) / dvocab);
+    m->dec_dim = dec_dim;
+    m->dec_emb.vocab = dvocab;
+    m->dec_emb.dim = dec_dim;
+    if (det->kind == 1 && det->bits == 8 && det->n_groups == 1) {
+        m->dec_emb.is_i8 = 1;
+        m->dec_emb.q = (uint8_t *)tv_malloc((size_t)dvocab * dec_dim);
+        if (!src_read_at(&f->src, det->raw_off, m->dec_emb.q, (size_t)dvocab * dec_dim)) goto fail;
+        m->dec_emb.s = read_scales_f32(f, det, (size_t)dvocab);
+        if (!m->dec_emb.s) goto fail;
+    } else {
+        m->dec_emb.is_i8 = 0;
+        m->dec_emb.f32 = load_tensor_f32(f, "decoder.embedding.weight", (size_t)dvocab * dec_dim);
+        if (!m->dec_emb.f32) goto fail;
+    }
+
+    /* Optional lang_dec */
+    if (find_tensor(f, "lang_dec.weight")) {
+        tzf_meta *ldt = find_tensor(f, "lang_dec.weight");
+        float *ld = load_tensor_f32(f, "lang_dec.weight", meta_numel(ldt));
+        if (ld && meta_numel(ldt) >= (size_t)n_langs * dec_dim) {
+            m->has_lang_dec = 1;
+            m->lang_dec = (float **)tv_calloc((size_t)n_langs, sizeof(float *));
+            for (int k = 0; k < n_langs; k++) {
+                m->lang_dec[k] = (float *)tv_malloc((size_t)dec_dim * sizeof(float));
+                memcpy(m->lang_dec[k], ld + (size_t)k * dec_dim, (size_t)dec_dim * sizeof(float));
+            }
+        }
+        free(ld);
+    }
+
+    /* Decoder grouped conv (packed into ((g * k + ki) * 4 + i) * 4 + l) */
+    {
+        float *dc_raw = load_tensor_f32(f, "decoder.conv.weight", (size_t)dec_dim * 4 * context);
+        if (!dc_raw) goto fail;
+        int ng = dec_dim / 4;
+        m->dec_conv_dim = dec_dim;
+        m->dec_conv_k = context;
+        m->dec_conv_packed = (float *)tv_calloc((size_t)ng * context * 16, sizeof(float));
+        for (int g = 0; g < ng; g++) {
+            for (int l = 0; l < 4; l++) {
+                int o = g * 4 + l;
+                for (int i = 0; i < 4; i++) {
+                    for (int k = 0; k < context; k++) {
+                        m->dec_conv_packed[(g * context + k) * 16 + i * 4 + l] = dc_raw[(o * 4 + i) * context + k];
+                    }
+                }
+            }
+        }
+        free(dc_raw);
+    }
+
+    /* Joiner */
+    if (!load_linear(f, "joiner.encoder_proj", 1, 0, m->enc_dim, &m->joiner.enc)) goto fail;
+    m->joiner_dim = m->joiner.enc.rows;
+    if (!load_linear(f, "joiner.decoder_proj", 1, m->joiner_dim, dec_dim, &m->joiner.dec)) goto fail;
+
+    /* Per-language sliced joiner output linear */
+    {
+        tzf_meta *jt = find_tensor(f, "joiner.output_linear.weight");
+        if (!jt) goto fail;
+        int vocab = (int)jt->dims[0];
+        if (vocab < shared + n_langs * lang_size) goto fail;
+        float *jb = load_tensor_f32(f, "joiner.output_linear.bias", (size_t)vocab);
+        if (!jb) goto fail;
+
+        uint8_t *jraw = NULL;
+        float *jsc = NULL;
+        float *jf32 = NULL;
+        int j_is_i8 = (jt->kind == 1 && jt->bits == 8 && jt->n_groups == 1);
+        if (j_is_i8) {
+            jraw = (uint8_t *)tv_malloc((size_t)vocab * m->joiner_dim);
+            if (!src_read_at(&f->src, jt->raw_off, jraw, (size_t)vocab * m->joiner_dim)) { free(jraw); free(jb); goto fail; }
+            jsc = read_scales_f32(f, jt, (size_t)vocab);
+            if (!jsc) { free(jraw); free(jb); goto fail; }
+        } else {
+            jf32 = load_tensor_f32(f, "joiner.output_linear.weight", (size_t)vocab * m->joiner_dim);
+            if (!jf32) { free(jb); goto fail; }
+        }
+
+        int32_t first_all_v = 1;
+        cfg_get(f, "first_block_all", &first_all_v);
+        int first_all = (first_all_v != 0);
+
+        m->joiner.out = (tv_linear *)tv_calloc((size_t)n_langs, sizeof(tv_linear));
+        m->joiner.out_ids = (uint32_t **)tv_calloc((size_t)n_langs, sizeof(uint32_t *));
+        m->joiner.out_len = (int *)tv_calloc((size_t)n_langs, sizeof(int));
+
+        for (int k = 0; k < n_langs; k++) {
+            uint32_t *ids = (uint32_t *)tv_malloc((size_t)vocab * sizeof(uint32_t));
+            int ni = 0;
+            int first = (first_all || k == 0) ? (shared + lang_size) : shared;
+            for (int id = 0; id < first; id++) ids[ni++] = (uint32_t)id;
+            if (k != 0) {
+                for (int id = shared + k * lang_size; id < shared + (k + 1) * lang_size; id++) ids[ni++] = (uint32_t)id;
+            }
+            /* Filter pieces containing another language's exclusive characters */
+            int keep = 0;
+            for (int idx = 0; idx < ni; idx++) {
+                uint32_t id = ids[idx];
+                const char *piece = (id < (uint32_t)f->n_pieces) ? f->pieces[id] : "";
+                int forbidden = 0;
+                for (int o = 0; o < n_langs && !forbidden; o++) {
+                    if (o == k || !m->langs[o].own || !m->langs[o].own[0]) continue;
+                    size_t p = 0;
+                    while (piece[p]) {
+                        uint32_t cp = utf8_decode_one(piece, &p);
+                        if (str_has_char(m->langs[o].own, cp) && !str_has_char(m->langs[k].own, cp)) {
+                            forbidden = 1;
+                            break;
+                        }
+                    }
+                }
+                if (!forbidden) ids[keep++] = id;
+            }
+            ni = keep;
+            m->joiner.out_ids[k] = ids;
+            m->joiner.out_len[k] = ni;
+            tv_linear *ol = &m->joiner.out[k];
+            ol->rows = ni; ol->cols = m->joiner_dim; ol->k_pad = m->joiner_dim; ol->group = m->joiner_dim; ol->n_groups = 1;
+            ol->bias = (float *)tv_malloc((size_t)ni * sizeof(float));
+            if (j_is_i8) {
+                ol->kind = TV_W_I8;
+                ol->q = (uint8_t *)tv_malloc((size_t)ni * m->joiner_dim);
+                ol->s = (float *)tv_malloc((size_t)ni * sizeof(float));
+                for (int j = 0; j < ni; j++) {
+                    uint32_t gid = ids[j];
+                    memcpy(ol->q + (size_t)j * m->joiner_dim, jraw + (size_t)gid * m->joiner_dim, (size_t)m->joiner_dim);
+                    ol->s[j] = jsc[gid];
+                    ol->bias[j] = jb[gid];
+                }
+            } else {
+                ol->kind = TV_W_F32;
+                ol->f32 = (float *)tv_malloc((size_t)ni * m->joiner_dim * sizeof(float));
+                for (int j = 0; j < ni; j++) {
+                    uint32_t gid = ids[j];
+                    memcpy(ol->f32 + (size_t)j * m->joiner_dim, jf32 + (size_t)gid * m->joiner_dim, (size_t)m->joiner_dim * sizeof(float));
+                    ol->bias[j] = jb[gid];
+                }
+            }
+        }
+        free(jraw); free(jsc); free(jf32); free(jb);
+    }
+
+    /* Optional end-of-turn head */
+    if (find_tensor(f, "eou_head.e.0.weight")) {
+        if (load_linear(f, "eou_head.e.0", 1, 0, m->enc_dim, &m->head.e)) {
+            int hd = m->head.e.rows;
+            m->head.hd = hd;
+            m->head.pos = load_tensor_f32(f, "eou_head.pos", (size_t)TV_HEAD_K * hd);
+            if (load_linear(f, "eou_head.att", 1, 1, hd, &m->head.att) &&
+                load_linear(f, "eou_head.d.0", 1, 0, dec_dim, &m->head.d)) {
+                m->head.dd = m->head.d.rows;
+                if (load_linear(f, "eou_head.out.0", 1, 0, 2 * hd + m->head.dd, &m->head.out0) &&
+                    load_linear(f, "eou_head.out.2", 1, 1, m->head.out0.rows, &m->head.out2) &&
+                    m->head.pos) {
+                    m->has_head = 1;
+                }
+            }
+        }
+    }
+
+    /* Move pieces ownership */
+    m->pieces = f->pieces;
+    m->n_pieces = f->n_pieces;
+    f->pieces = NULL;
+    f->n_pieces = 0;
+
+    const char *von = txt_get(f, "vad_on");
+    const char *voff = txt_get(f, "vad_off");
+    m->vad_on = von ? (float)atof(von) : 0.45f;
+    m->vad_off = voff ? (float)atof(voff) : 0.25f;
+    return m;
+
+fail:
+    if (err && err_len > 0 && err[0] == '\0') {
+        tv_set_err(err, err_len, "model file: missing or invalid tensor shape");
+    }
+    tinyasr_free(m);
+    return NULL;
+}
+
+tinyasr_models *tv_tzf_load_file(const char *path, char *err, size_t err_len) {
+    if (err && err_len > 0) err[0] = '\0';
+    if (!path) { tv_set_err(err, err_len, "model path is NULL"); return NULL; }
+    FILE *fp = fopen(path, "rb");
+    if (!fp) { tv_set_err(err, err_len, "cannot open model file"); return NULL; }
+    fseeko(fp, 0, SEEK_END);
+    off_t sz = ftello(fp);
+    fseeko(fp, 0, SEEK_SET);
+    if (sz <= 0) { fclose(fp); tv_set_err(err, err_len, "empty model file"); return NULL; }
+
+    tzf_file tf;
+    memset(&tf, 0, sizeof(tf));
+    tf.src.fp = fp;
+    tf.src.total_len = (uint64_t)sz;
+    tinyasr_models *m = NULL;
+    if (parse_tzf_header(&tf, err, err_len)) {
+        m = build_model_from_tzf(&tf, err, err_len);
+    }
+    tzf_close(&tf);
+    return m;
+}
+
+tinyasr_models *tv_tzf_load_mem(const uint8_t *buf, size_t len, char *err, size_t err_len) {
+    if (err && err_len > 0) err[0] = '\0';
+    if (!buf || len == 0) { tv_set_err(err, err_len, "model buffer is empty"); return NULL; }
+    tzf_file tf;
+    memset(&tf, 0, sizeof(tf));
+    tf.src.mem = buf;
+    tf.src.mem_len = len;
+    tf.src.total_len = (uint64_t)len;
+    tinyasr_models *m = NULL;
+    if (parse_tzf_header(&tf, err, err_len)) {
+        m = build_model_from_tzf(&tf, err, err_len);
+    }
+    tzf_close(&tf);
+    return m;
+}
+
+int tv_find_lang(const tinyasr_models *m, const char *lang, char *err, size_t err_len) {
+    if (!m || !lang || !lang[0]) {
+        tv_set_err(err, err_len, "exactly one language code is required");
+        return -1;
+    }
+    if (strchr(lang, ',')) {
+        tv_set_err(err, err_len, "pass exactly one language code (lists are not supported)");
+        return -1;
+    }
+    for (int i = 0; i < m->n_langs; i++) {
+        if (strcasecmp(m->langs[i].code, lang) == 0) return i;
+    }
+    /* Match base subtag (e.g. "en" matches "en-US") */
+    size_t len = strlen(lang);
+    for (int i = 0; i < m->n_langs; i++) {
+        if (strncasecmp(m->langs[i].code, lang, len) == 0 && m->langs[i].code[len] == '-') return i;
+    }
+    tv_set_err(err, err_len, "requested language is not in this model");
+    return -1;
+}
+
+void tinyasr_free(tinyasr_models *m) {
+    if (!m) return;
+    tv_linear_free(&m->embed.c0);
+    tv_linear_free(&m->embed.c1);
+    tv_linear_free(&m->embed.c2);
+    free(m->embed.dw_w);
+    free(m->embed.dw_b);
+    tv_linear_free(&m->embed.pw1);
+    tv_linear_free(&m->embed.pw2);
+    tv_linear_free(&m->embed.out);
+    free(m->embed.norm.bias);
+
+    for (int s = 0; s < m->n_stacks; s++) {
+        tv_stack *st = &m->stacks[s];
+        for (int l = 0; l < st->n_layers; l++) {
+            tv_layer *ly = &st->layers[l];
+            tv_linear_free(&ly->attn.in_proj);
+            tv_linear_free(&ly->attn.pos);
+            tv_linear_free(&ly->ff1.inp); tv_linear_free(&ly->ff1.out);
+            tv_linear_free(&ly->ff2.inp); tv_linear_free(&ly->ff2.out);
+            tv_linear_free(&ly->ff3.inp); tv_linear_free(&ly->ff3.out);
+            tv_linear_free(&ly->nonlin.inp); tv_linear_free(&ly->nonlin.out);
+            tv_linear_free(&ly->sa1.inp); tv_linear_free(&ly->sa1.out);
+            tv_linear_free(&ly->sa2.inp); tv_linear_free(&ly->sa2.out);
+            tv_conv_mod *cms[2] = { &ly->conv1, &ly->conv2 };
+            for (int c = 0; c < 2; c++) {
+                tv_linear_free(&cms[c]->inp);
+                free(cms[c]->causal_w); free(cms[c]->causal_b);
+                free(cms[c]->chunk_w); free(cms[c]->chunk_b);
+                free(cms[c]->scale);
+                tv_linear_free(&cms[c]->out);
+            }
+            free(ly->norm.bias);
+            free(ly->bypass);
+            free(ly->bypass_mid);
+        }
+        free(st->layers);
+        free(st->down);
+        free(st->combine);
+    }
+    free(m->stacks);
+    free(m->out_down);
+
+    if (m->lang_vec) {
+        for (int k = 0; k < m->n_langs; k++) free(m->lang_vec[k]);
+        free(m->lang_vec);
+    }
+    if (m->lang_dec) {
+        for (int k = 0; k < m->n_langs; k++) free(m->lang_dec[k]);
+        free(m->lang_dec);
+    }
+    free(m->dec_emb.q); free(m->dec_emb.s); free(m->dec_emb.f32);
+    free(m->dec_conv_packed);
+
+    tv_linear_free(&m->joiner.enc);
+    tv_linear_free(&m->joiner.dec);
+    if (m->joiner.out) {
+        for (int k = 0; k < m->n_langs; k++) {
+            tv_linear_free(&m->joiner.out[k]);
+            free(m->joiner.out_ids[k]);
+        }
+        free(m->joiner.out);
+        free(m->joiner.out_ids);
+        free(m->joiner.out_len);
+    }
+
+    if (m->has_head) {
+        tv_linear_free(&m->head.e);
+        free(m->head.pos);
+        tv_linear_free(&m->head.att);
+        tv_linear_free(&m->head.d);
+        tv_linear_free(&m->head.out0);
+        tv_linear_free(&m->head.out2);
+    }
+    if (m->pieces) {
+        for (int i = 0; i < m->n_pieces; i++) free(m->pieces[i]);
+        free(m->pieces);
+    }
+    if (m->langs) {
+        for (int k = 0; k < m->n_langs; k++) {
+            free(m->langs[k].code);
+            free(m->langs[k].full_stop);
+            free(m->langs[k].quote_open);
+            free(m->langs[k].quote_close);
+            free(m->langs[k].own);
+            free(m->langs[k].ends);
+            free(m->langs[k].trim);
+        }
+        free(m->langs);
+    }
+    tv_fbank_free(&m->fb);
+    tv_pool_destroy(m->pool);
+    free(m);
+}
