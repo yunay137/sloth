@@ -16,20 +16,22 @@ static void emb_row_into(const tinyasr_models *m, uint32_t id, float *dst) {
 static void dec_compute_out(const tinyasr_models *m, tv_decoding *dec) {
     int c = m->context;
     int d = m->dec_dim;
-    float *rows = (float *)tv_malloc((size_t)c * d * sizeof(float));
+    float rows_stk[4096];
+    float y_stk[1024];
+    float *rows = (c * d <= 4096) ? rows_stk : (float *)tv_malloc((size_t)c * d * sizeof(float));
+    float *y = (d <= 1024) ? y_stk : (float *)tv_malloc((size_t)d * sizeof(float));
     for (int i = 0; i < c; i++) {
         uint32_t tok = dec->ctx[dec->ctx_len - c + i];
         emb_row_into(m, tok, rows + (size_t)i * d);
     }
-    float *y = (float *)tv_malloc((size_t)d * sizeof(float));
     tv_dec_conv_g4(m->dec_conv_packed, rows, d, c, y);
-    free(rows);
+    if (rows != rows_stk) free(rows);
     if (m->has_lang_dec && m->lang_dec && dec->lang < m->n_langs) {
         const float *lv = m->lang_dec[dec->lang];
         for (int j = 0; j < d; j++) y[j] += lv[j];
     }
     tv_linear_apply_single_thread(&m->joiner.dec, y, 1, dec->out);
-    free(y);
+    if (y != y_stk) free(y);
 }
 
 void tv_dec_init(const tinyasr_models *m, tv_decoding *d, int lang) {
@@ -83,8 +85,10 @@ tv_token *tv_decode_greedy(const tinyasr_models *m, const float *enc, int te, in
     float *ep = (float *)tv_malloc((size_t)te * jd * sizeof(float));
     tv_linear_apply(&m->joiner.enc, enc, te, ep, m->pool);
 
-    float *h = (float *)tv_malloc((size_t)jd * sizeof(float));
-    float *logit = (float *)tv_malloc((size_t)vn * sizeof(float));
+    float h_stk[1024];
+    float logit_stk[2048];
+    float *h = (jd <= 1024) ? h_stk : (float *)tv_malloc((size_t)jd * sizeof(float));
+    float *logit = (vn <= 2048) ? logit_stk : (float *)tv_malloc((size_t)vn * sizeof(float));
 
     int cap = 64, n = 0;
     tv_token *toks = (tv_token *)tv_malloc((size_t)cap * sizeof(tv_token));
@@ -92,7 +96,8 @@ tv_token *tv_decode_greedy(const tinyasr_models *m, const float *enc, int te, in
     for (int i = 0; i < te; i++) {
         const float *e = ep + (size_t)i * jd;
         for (int sym = 0; sym < TV_MAX_SYM; sym++) {
-            for (int c = 0; c < jd; c++) h[c] = tanhf(e[c] + dec->out[c]);
+            for (int c = 0; c < jd; c++) h[c] = e[c] + dec->out[c];
+            tv_tanh_inplace(h, (size_t)jd);
             tv_linear_apply_single_thread(out_lin, h, 1, logit);
             int best = 0;
             float mx = logit[0];
@@ -113,8 +118,8 @@ tv_token *tv_decode_greedy(const tinyasr_models *m, const float *enc, int te, in
             dec_advance(m, dec, id);
         }
     }
-    free(logit);
-    free(h);
+    if (logit != logit_stk) free(logit);
+    if (h != h_stk) free(h);
     free(ep);
     *out_n = n;
     return toks;
@@ -184,7 +189,8 @@ tv_token *tv_decode_beam(const tinyasr_models *m, const float *enc, int te, int 
         for (int hi = 0; hi < nh; hi++) {
             float *hr = hrows + (size_t)hi * jd;
             const float *do_ = hyps[hi].dec.out;
-            for (int c = 0; c < jd; c++) hr[c] = tanhf(e[c] + do_[c]);
+            for (int c = 0; c < jd; c++) hr[c] = e[c] + do_[c];
+            tv_tanh_inplace(hr, (size_t)jd);
         }
         tv_linear_apply_single_thread(out_lin, hrows, nh, logits);
 

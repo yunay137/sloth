@@ -67,6 +67,8 @@ void tinyasr_session_set_context(tinyasr_session *s, const char *title,
 void tinyvoice_session_set_instant(tinyasr_session *s, uint32_t hop_ms);
 /* Skip running Zipformer2 encoder layers during sustained silence (saves battery/thermals on phone). */
 void tinyvoice_session_set_vad_skip(tinyasr_session *s, int enabled);
+/* Auto-commit finalized sentences on speech pause so live voice typing never needs a Stop button. */
+void tinyvoice_session_set_auto_commit(tinyasr_session *s, int enabled);
 void tinyasr_session_free(tinyasr_session *s);
 
 /* Full-context file transcription (bounded sliding window for long audio).

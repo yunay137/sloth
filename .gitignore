@@ -12,3 +12,8 @@ test_kernels
 mobile/android/build_arm64/
 mobile/ios/build/
 blood_tinyvoice/.blood/
+**/.gradle/
+**/.cxx/
+**/build/
+**/local.properties
+*.apk

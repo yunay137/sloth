@@ -1,5 +1,12 @@
+#if defined(__ANDROID__) && !defined(_GNU_SOURCE)
+  #define _GNU_SOURCE
+#endif
 #include "tv_internal.h"
 #include <pthread.h>
+#if defined(__ANDROID__)
+  #include <sched.h>
+  #include <unistd.h>
+#endif
 
 static inline void cpu_relax(void) {
 #if defined(__x86_64__) || defined(_M_X64)
@@ -24,6 +31,9 @@ struct tv_pool {
     volatile uint64_t gen;
     volatile uint32_t done;
     volatile int sleeping;
+#if defined(__ANDROID__)
+    volatile int next_cpu_slot;
+#endif
 
     tinyasr_task task;
     void *task_ctx;
@@ -31,13 +41,71 @@ struct tv_pool {
     volatile size_t next_idx;
 };
 
+#if defined(__ANDROID__)
+  #define TV_POOL_SPIN_ITERS 4000
+
+static int tv_android_prime_cpus(int *out_cpus, int max_n) {
+    struct { int cpu; long freq; } list[64];
+    int n_cpus = 0;
+    long online = sysconf(_SC_NPROCESSORS_CONF);
+    if (online <= 0) online = 8;
+    if (online > 64) online = 64;
+    for (int c = 0; c < (int)online; c++) {
+        char path[128];
+        snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", c);
+        FILE *fp = fopen(path, "r");
+        long f = 0;
+        if (fp) {
+            if (fscanf(fp, "%ld", &f) != 1) f = 0;
+            fclose(fp);
+        }
+        list[n_cpus].cpu = c;
+        list[n_cpus].freq = f;
+        n_cpus++;
+    }
+    /* Sort descending by max clock frequency (prime cores first!) */
+    for (int i = 0; i < n_cpus; i++) {
+        for (int j = i + 1; j < n_cpus; j++) {
+            if (list[j].freq > list[i].freq) {
+                int tc = list[i].cpu; long tf = list[i].freq;
+                list[i].cpu = list[j].cpu; list[i].freq = list[j].freq;
+                list[j].cpu = tc; list[j].freq = tf;
+            }
+        }
+    }
+    int take = n_cpus < max_n ? n_cpus : max_n;
+    for (int i = 0; i < take; i++) out_cpus[i] = list[i].cpu;
+    return take;
+}
+
+static void tv_android_pin_cpu(int cpu_id) {
+    if (cpu_id < 0) return;
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(cpu_id, &set);
+    (void)sched_setaffinity(0, sizeof(set), &set);
+}
+#elif defined(__aarch64__) || defined(_M_ARM64)
+  #define TV_POOL_SPIN_ITERS 12000
+#else
+  #define TV_POOL_SPIN_ITERS 40000
+#endif
+
 static void *worker_main(void *arg) {
     tv_pool *p = (tv_pool *)arg;
+#if defined(__ANDROID__)
+    {
+        int cpus[16];
+        int nc = tv_android_prime_cpus(cpus, 16);
+        int slot = __atomic_fetch_add(&p->next_cpu_slot, 1, __ATOMIC_RELAXED);
+        if (nc > 0) tv_android_pin_cpu(cpus[slot % nc]);
+    }
+#endif
     uint64_t my_gen = 0;
     for (;;) {
-        /* Low-latency adaptive spin before sleeping (eliminates futex wake stalls between layers) */
+        /* Low-latency adaptive spin before sleeping (tuned for mobile big.LITTLE thermals) */
         int woke = 0;
-        for (int spin = 0; spin < 60000; spin++) {
+        for (int spin = 0; spin < TV_POOL_SPIN_ITERS; spin++) {
             if (__atomic_load_n(&p->gen, __ATOMIC_ACQUIRE) != my_gen ||
                 __atomic_load_n(&p->shutdown, __ATOMIC_ACQUIRE)) {
                 woke = 1;
@@ -136,6 +204,13 @@ uint32_t tv_pool_threads(const tv_pool *p) {
 
 static void start_workers_if_needed(tv_pool *p) {
     if (p->user_fn || p->n_total <= 1 || p->threads) return;
+#if defined(__ANDROID__)
+    {
+        int cpus[16];
+        if (tv_android_prime_cpus(cpus, 16) > 0) tv_android_pin_cpu(cpus[0]);
+        p->next_cpu_slot = 1;
+    }
+#endif
     p->n_extra = p->n_total - 1;
     p->threads = (pthread_t *)tv_malloc(p->n_extra * sizeof(pthread_t));
     for (uint32_t i = 0; i < p->n_extra; i++) {
@@ -176,7 +251,7 @@ void tv_pool_run(tv_pool *p, size_t count, size_t work, tinyasr_task task, void 
     }
 
     /* Spin briefly for workers to finish before blocking */
-    for (int spin = 0; spin < 60000; spin++) {
+    for (int spin = 0; spin < TV_POOL_SPIN_ITERS; spin++) {
         if (__atomic_load_n(&p->done, __ATOMIC_ACQUIRE) >= p->n_extra) return;
         cpu_relax();
     }

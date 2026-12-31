@@ -261,7 +261,23 @@ int main(int argc, char **argv) {
         fputc('\n', stderr);
     }
 
+#ifdef TV_PROFILE
+extern double g_prof_emb_conv, g_prof_cnext, g_prof_emb_out, g_prof_stacks, g_prof_cnt;
+extern double g_prof_ff, g_prof_attn, g_prof_nonlin, g_prof_sa, g_prof_cm;
+#endif
     free(pcm);
     tinyasr_free(m);
+#ifdef TV_PROFILE
+    if (g_prof_cnt > 0) {
+        fprintf(stderr,
+            "[PROF per-hop avg over %.0f spec hops]\n"
+            "  emb_conv=%.2fms cnext=%.2fms emb_out=%.2fms stacks=%.2fms TOTAL=%.2fms\n"
+            "  stacks: ff=%.2fms attn=%.2fms nonlin=%.2fms sa=%.2fms cm=%.2fms\n",
+            g_prof_cnt,
+            g_prof_emb_conv/g_prof_cnt, g_prof_cnext/g_prof_cnt, g_prof_emb_out/g_prof_cnt, g_prof_stacks/g_prof_cnt,
+            (g_prof_emb_conv+g_prof_cnext+g_prof_emb_out+g_prof_stacks)/g_prof_cnt,
+            g_prof_ff/g_prof_cnt, g_prof_attn/g_prof_cnt, g_prof_nonlin/g_prof_cnt, g_prof_sa/g_prof_cnt, g_prof_cm/g_prof_cnt);
+    }
+#endif
     return 0;
 }

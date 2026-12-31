@@ -83,6 +83,11 @@ struct tinyasr_session {
     uint32_t skipped_chunks;
     tv_token *tail_toks;
     int n_tail;
+    /* LocalAgreement-inspired speculative token deduplication + hands-free auto-commit */
+    tv_token *prev_tail_toks;
+    int n_prev_tail;
+    int auto_commit_enabled;
+    int was_in_speech;
 };
 
 static void append_samples(float **buf, size_t *len, size_t *cap, const float *pcm, size_t n) {
@@ -127,6 +132,11 @@ void tinyvoice_session_set_instant(tinyasr_session *s, uint32_t hop_ms) {
 void tinyvoice_session_set_vad_skip(tinyasr_session *s, int enabled) {
     if (!s) return;
     s->vad_skip_enabled = enabled ? 1 : 0;
+}
+
+void tinyvoice_session_set_auto_commit(tinyasr_session *s, int enabled) {
+    if (!s) return;
+    s->auto_commit_enabled = enabled ? 1 : 0;
 }
 
 const char *tinyasr_session_lang(const tinyasr_session *s) {
@@ -195,9 +205,10 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
         } else {
             s->sil_chunks = 0;
         }
+        tv_arena_reset(&s->arena, 0);
         int te = 0;
         float *enc = tv_encode_chunk(m, s->feats + off * TV_FBANK_BINS, win, s->lang,
-                                     s->embed_cache, s->states, &s->processed, &te);
+                                     s->embed_cache, s->states, &s->processed, &s->arena, &te);
         int nt = 0;
         uint32_t frame0 = (uint32_t)((s->chunks * step) / 2);
         tv_token *toks = tv_decode_greedy(m, enc, te, s->lang, &s->dec, frame0, &nt);
@@ -209,31 +220,36 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
         free(toks);
         s->chunks++;
         s->last_spec_feat = s->nfeat;
+        s->n_prev_tail = 0;
     }
 
     /* DFlash2-style speculative instant lookahead:
-     * Emit live preview words every instant_hop_ms from a read-only ring-state snapshot! */
+     * Uses minimal unpadded sub-chunk window (win=21 -> tc=4, win=29 -> tc=8) so hops stay <= 5 ms!
+     * Uses LocalAgreement-inspired deduplication to skip redundant JSON rebuilds. */
     if (!is_finish && s->instant_hop_ms > 0 && s->vad.in_speech) {
         size_t hop_frames = (size_t)(s->instant_hop_ms / 10);
         if (hop_frames < 4) hop_frames = 4;
         size_t start_feat = (size_t)(s->chunks * step);
         size_t avail = s->nfeat > start_feat ? (s->nfeat - start_feat) : 0;
         if (avail >= 20 && s->nfeat >= s->last_spec_feat + hop_frames) {
+            /* Sub-chunk sizing avoids wasting compute on fake edge-replicated padding:
+             *   avail 20..27 -> spec_win=21 (tc=4, 4x smaller!)
+             *   avail 28..44 -> spec_win=29 (tc=8, 2x smaller, ultra-fast <=5 ms!) */
+            int spec_win = (avail >= 28) ? 29 : 21;
             size_t off = start_feat - s->feat0;
-            /* Copy available frames and pad tail cleanly with last frame (edge replication) */
-            float *pad_feats = (float *)tv_malloc((size_t)win * TV_FBANK_BINS * sizeof(float));
-            size_t cp = avail < (size_t)win ? avail : (size_t)win;
+            tv_arena_reset(&s->arena, 0);
+            float *pad_feats = tv_arena_alloc_f32(&s->arena, (size_t)spec_win * TV_FBANK_BINS);
+            size_t cp = avail < (size_t)spec_win ? avail : (size_t)spec_win;
             memcpy(pad_feats, s->feats + off * TV_FBANK_BINS, cp * TV_FBANK_BINS * sizeof(float));
-            for (size_t r = cp; r < (size_t)win; r++) {
+            for (size_t r = cp; r < (size_t)spec_win; r++) {
                 memcpy(pad_feats + r * TV_FBANK_BINS, pad_feats + (cp - 1) * TV_FBANK_BINS,
                        TV_FBANK_BINS * sizeof(float));
             }
-            tv_arena_reset(&s->arena, 0);
             int te = 0;
-            float *enc = tv_encode_chunk_speculative(m, pad_feats, win, s->lang,
+            float *enc = tv_encode_chunk_speculative(m, pad_feats, spec_win, s->lang,
                                                      s->embed_cache, s->states,
                                                      s->processed, &s->arena, &te);
-            free(pad_feats);
+            tv_arena_maybe_free(&s->arena, pad_feats);
             if (enc && te > 0) {
                 tv_decoding spec_dec;
                 tv_dec_copy(m, &s->dec, &spec_dec);
@@ -241,12 +257,22 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
                 int nt = 0;
                 tv_token *toks = tv_decode_greedy(m, enc, te, s->lang, &spec_dec, frame0, &nt);
                 tv_dec_free(&spec_dec);
-                if (nt > 0) {
+                int same_as_prev = (nt == s->n_prev_tail && nt > 0 && s->prev_tail_toks);
+                if (same_as_prev) {
+                    for (int ti = 0; ti < nt; ti++) {
+                        if (toks[ti].id != s->prev_tail_toks[ti].id) { same_as_prev = 0; break; }
+                    }
+                }
+                if (nt > 0 && !same_as_prev) {
                     s->tail_toks = toks;
                     s->n_tail = nt;
                     got_tail = 1;
+                    s->prev_tail_toks = (tv_token *)realloc(s->prev_tail_toks, (size_t)nt * sizeof(tv_token));
+                    memcpy(s->prev_tail_toks, toks, (size_t)nt * sizeof(tv_token));
+                    s->n_prev_tail = nt;
                 } else {
                     free(toks);
+                    if (nt == 0) s->n_prev_tail = 0;
                 }
             }
             free(enc);
@@ -283,7 +309,14 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
     free(s->last_json);
     s->last_json = NULL;
 
-    if (is_finish && s->n_open > 0) {
+    /* Hands-free auto-commit on speech pause (no Stop button required!) */
+    int auto_committed = 0;
+    if (!is_finish && s->auto_commit_enabled && s->was_in_speech && !s->vad.in_speech && s->n_open > 0) {
+        auto_committed = 1;
+    }
+    s->was_in_speech = s->vad.in_speech;
+
+    if ((is_finish || auto_committed) && s->n_open > 0) {
         int nw = 0;
         tv_word *ws = tv_tokens_to_words(m, s->open_toks, s->n_open, s->lang, 0.0f, 1, 1, &nw);
         char *wjson = tv_words_to_json_array(ws, nw);
@@ -293,6 +326,7 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
         snprintf(s->last_json, sz, "[{\"type\":\"commit\",\"words\":%s}]", wjson);
         free(wjson);
         s->n_open = 0;
+        s->n_prev_tail = 0;
     } else if ((got_new && s->n_open > 0) || got_tail) {
         int nw = 0;
         char *wjson = NULL;
@@ -348,6 +382,7 @@ void tinyasr_session_free(tinyasr_session *s) {
     tv_dec_free(&s->dec);
     free(s->open_toks);
     free(s->tail_toks);
+    free(s->prev_tail_toks);
     free(s->last_json);
     tv_arena_free(&s->arena);
     free(s);

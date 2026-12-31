@@ -1,10 +1,52 @@
 #include "tinyasr.h"
 #include <jni.h>
 #include <stdint.h>
+#include <stdlib.h>
+
+#if defined(__aarch64__) || defined(_M_ARM64)
+  #include <arm_neon.h>
+  #define TV_JNI_NEON 1
+#elif defined(__AVX2__)
+  #include <immintrin.h>
+  #define TV_JNI_AVX2 1
+#endif
+
+static void convert_pcm16_to_f32(const int16_t *src, float *dst, int count) {
+    const float scale = 1.0f / 32768.0f;
+    int i = 0;
+#if defined(TV_JNI_NEON)
+    const float32x4_t vscale = vdupq_n_f32(scale);
+    for (; i + 8 <= count; i += 8) {
+        int16x8_t s16 = vld1q_s16(src + i);
+        vst1q_f32(dst + i + 0, vmulq_f32(vcvtq_f32_s32(vmovl_s16(vget_low_s16(s16))), vscale));
+        vst1q_f32(dst + i + 4, vmulq_f32(vcvtq_f32_s32(vmovl_s16(vget_high_s16(s16))), vscale));
+    }
+#elif defined(TV_JNI_AVX2)
+    const __m256 vscale = _mm256_set1_ps(scale);
+    for (; i + 8 <= count; i += 8) {
+        __m256i i32 = _mm256_cvtepi16_epi32(_mm_loadu_si128((const __m128i *)(src + i)));
+        _mm256_storeu_ps(dst + i, _mm256_mul_ps(_mm256_cvtepi32_ps(i32), vscale));
+    }
+#endif
+    for (; i < count; i++) dst[i] = (float)src[i] * scale;
+}
+
+JNIEXPORT jint JNICALL
+Java_dev_tinyvoice_TinyVoiceTranscriber_nativeApiVersion(JNIEnv *env, jobject thiz) {
+    (void)env; (void)thiz;
+    return (jint)tinyasr_version();
+}
+
+JNIEXPORT jstring JNICALL
+Java_dev_tinyvoice_TinyVoiceTranscriber_nativeBackendName(JNIEnv *env, jobject thiz) {
+    (void)thiz;
+    return (*env)->NewStringUTF(env, tinyvoice_backend_name());
+}
 
 JNIEXPORT jlong JNICALL
 Java_dev_tinyvoice_TinyVoiceTranscriber_nativeLoad(JNIEnv *env, jobject thiz, jstring model_path, jint threads) {
     (void)thiz;
+    if (!model_path) return 0;
     const char *path = (*env)->GetStringUTFChars(env, model_path, NULL);
     char err[256] = {0};
     tinyasr_models *m = tinyasr_load_file(path, NULL, err, sizeof(err));
@@ -22,6 +64,7 @@ Java_dev_tinyvoice_TinyVoiceTranscriber_nativeFree(JNIEnv *env, jobject thiz, jl
 JNIEXPORT jlong JNICALL
 Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionNew(JNIEnv *env, jobject thiz, jlong handle, jstring lang, jint beam) {
     (void)thiz;
+    if (!handle || !lang) return 0;
     const char *l = (*env)->GetStringUTFChars(env, lang, NULL);
     char err[256] = {0};
     tinyasr_session *s = tinyasr_session_new((tinyasr_models *)(intptr_t)handle, l, NULL, (uint32_t)beam, 0, err, sizeof(err));
@@ -33,14 +76,53 @@ Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionNew(JNIEnv *env, jobject th
     return (jlong)(intptr_t)s;
 }
 
+JNIEXPORT void JNICALL
+Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionSetInstant(JNIEnv *env, jobject thiz, jlong session, jint hop_ms) {
+    (void)env; (void)thiz;
+    tinyvoice_session_set_instant((tinyasr_session *)(intptr_t)session, hop_ms > 0 ? (uint32_t)hop_ms : 0u);
+}
+
+JNIEXPORT void JNICALL
+Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionSetVadSkip(JNIEnv *env, jobject thiz, jlong session, jboolean enabled) {
+    (void)env; (void)thiz;
+    tinyvoice_session_set_vad_skip((tinyasr_session *)(intptr_t)session, enabled ? 1 : 0);
+}
+
+JNIEXPORT void JNICALL
+Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionSetAutoCommit(JNIEnv *env, jobject thiz, jlong session, jboolean enabled) {
+    (void)env; (void)thiz;
+    tinyvoice_session_set_auto_commit((tinyasr_session *)(intptr_t)session, enabled ? 1 : 0);
+}
+
 JNIEXPORT jstring JNICALL
 Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionPush(JNIEnv *env, jobject thiz, jlong session, jfloatArray pcm, jint count) {
     (void)thiz;
     tinyasr_session *s = (tinyasr_session *)(intptr_t)session;
-    if (!s || count <= 0) return NULL;
+    if (!s || !pcm || count <= 0) return NULL;
     jfloat *buf = (*env)->GetFloatArrayElements(env, pcm, NULL);
     const char *json = tinyasr_session_push(s, buf, (size_t)count);
     (*env)->ReleaseFloatArrayElements(env, pcm, buf, JNI_ABORT);
+    return json ? (*env)->NewStringUTF(env, json) : NULL;
+}
+
+/* Zero-copy direct ByteBuffer PCM16 LE fast path (avoids JVM array pinning & Kotlin loop). */
+JNIEXPORT jstring JNICALL
+Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionPushPcm16Direct(
+    JNIEnv *env, jobject thiz, jlong session, jobject direct_buf, jint sample_count) {
+    (void)thiz;
+    tinyasr_session *s = (tinyasr_session *)(intptr_t)session;
+    if (!s || !direct_buf || sample_count <= 0) return NULL;
+    const int16_t *pcm16 = (const int16_t *)(*env)->GetDirectBufferAddress(env, direct_buf);
+    if (!pcm16) return NULL;
+    jlong cap = (*env)->GetDirectBufferCapacity(env, direct_buf);
+    if (cap < (jlong)sample_count * 2) return NULL;
+
+    float stk[2048];
+    float *f32 = (sample_count <= 2048) ? stk : (float *)malloc((size_t)sample_count * sizeof(float));
+    if (!f32) return NULL;
+    convert_pcm16_to_f32(pcm16, f32, sample_count);
+    const char *json = tinyasr_session_push(s, f32, (size_t)sample_count);
+    if (f32 != stk) free(f32);
     return json ? (*env)->NewStringUTF(env, json) : NULL;
 }
 

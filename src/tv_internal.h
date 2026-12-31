@@ -169,6 +169,8 @@ void tv_linear_apply_single_thread(const tv_linear *l, const float *x, int m, fl
 void tv_swoosh_l(float *x, size_t n);
 void tv_swoosh_r(float *x, size_t n);
 void tv_gelu(float *x, size_t n);
+void tv_tanh_inplace(float *x, size_t n);
+void tv_sigmoid_mul_inplace(const float *z, int d, float *out);
 void tv_softmax_inplace(float *x, size_t n);
 float tv_log_sum_exp(const float *x, size_t n, float max_val);
 float tv_sum_diff_sq(const float *x, const float *b, size_t n);
@@ -331,11 +333,26 @@ typedef struct {
     float *val2;   /* left * vdim2 */
     float *conv1;  /* (k/2) * dim */
     float *conv2;  /* (k/2) * dim */
+    /* Cached relative positional projection (invariant for fixed chunk left+t) */
+    float *pos_pt; /* heads * pd * np (pre-transposed for fast dot product) */
+    int pos_left;
+    int pos_t;
+    /* Secondary 2-slot cache for speculative sub-chunk windows (tc=4 and tc=8, zero thrash!) */
+    float *spec_pos_pt[2];
+    int spec_pos_left[2];
+    int spec_pos_t[2];
 } tv_layer_state;
 
 typedef struct {
     tv_layer_state *layers;
     int n_layers;
+    /* Cached relative positional encoding table for this stack */
+    float *pe;
+    int pe_left;
+    int pe_t;
+    float *spec_pe[2];
+    int spec_pe_left[2];
+    int spec_pe_t[2];
 } tv_stack_state;
 
 struct tinyasr_models {
@@ -413,7 +430,8 @@ float *tv_encode_full(const tinyasr_models *m, const float *feats, int t, int la
 tv_stack_state *tv_stream_states_new(const tinyasr_models *m);
 void tv_stream_states_free(const tinyasr_models *m, tv_stack_state *states);
 float *tv_encode_chunk(const tinyasr_models *m, const float *feats, int win_t, int lang,
-                       float *embed_cache, tv_stack_state *states, int *processed, int *out_te);
+                       float *embed_cache, tv_stack_state *states, int *processed,
+                       tv_arena *arena, int *out_te);
 /* Zero-copy speculative lookahead: reads committed ring caches WITHOUT mutating state! */
 float *tv_encode_chunk_speculative(const tinyasr_models *m, const float *feats, int win_t, int lang,
                                    const float *embed_cache, const tv_stack_state *states,
