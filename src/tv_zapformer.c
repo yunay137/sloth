@@ -527,16 +527,6 @@ float *tv_zap_encode(const tinyasr_models *m, const float *feats, int t, int lan
     return e;
 }
 
-int tv_zap_chunk_slice(int te, int out_step, int *start, int *end) {
-    int take = out_step < te ? out_step : te;
-    if (take <= 0) return 0;
-    int e = te - 2;
-    if (e < take) e = take;
-    *end = e;
-    *start = e - take;
-    return 1;
-}
-
 void tv_zap_free(tv_zapformer *z) {
     if (!z) return;
     tv_linear_free(&z->embed.c0);

@@ -579,7 +579,6 @@ float *tv_encode_full(const tinyasr_models *m, const float *feats, int t, int la
 float *tv_zap_encode(const tinyasr_models *m, const float *feats, int t, int lang, int chunk_size, int left_frames,
                      int *out_te);
 void tv_zap_free(tv_zapformer *z);
-int tv_zap_chunk_slice(int te, int out_step, int *start, int *end);
 typedef struct tv_zap_stream_state tv_zap_stream_state;
 tv_zap_stream_state *tv_zap_stream_state_new(const tinyasr_models *m);
 void tv_zap_stream_state_free(const tinyasr_models *m, tv_zap_stream_state *st);
