@@ -1,0 +1,602 @@
+{
+  "character": "Vani",
+  "baseSizesPx": {
+    "bubble": 32,
+    "builder": [
+      16,
+      24,
+      32
+    ],
+    "star": 8
+  },
+  "filter": "nearest",
+  "androidSheetScale": 3,
+  "palette": {
+    "K": "#1B1714",
+    "D": "#3F342A",
+    "F": "#8C7356",
+    "L": "#B08962",
+    "C": "#E8D4B0",
+    "M": "#5A4636",
+    "H": "#C9A36A",
+    "R": "#C45A28",
+    "S": "#F0C45A",
+    "W": "#F6F0E4",
+    "T": "#2F6A66",
+    "A": "#A33B32",
+    "N": "#5C544A",
+    "P": "#F4EFE6",
+    "I": "#141210"
+  },
+  "animations": [
+    {
+      "name": "bubble_idle",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "frameCount": 6,
+      "durationMs": 180,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 180
+        },
+        {
+          "index": 1,
+          "durationMs": 180
+        },
+        {
+          "index": 2,
+          "durationMs": 180
+        },
+        {
+          "index": 3,
+          "durationMs": 180
+        },
+        {
+          "index": 4,
+          "durationMs": 180
+        },
+        {
+          "index": 5,
+          "durationMs": 180
+        }
+      ]
+    },
+    {
+      "name": "bubble_listen_l0",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "frameCount": 4,
+      "durationMs": 90,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 90
+        },
+        {
+          "index": 1,
+          "durationMs": 90
+        },
+        {
+          "index": 2,
+          "durationMs": 90
+        },
+        {
+          "index": 3,
+          "durationMs": 90
+        }
+      ]
+    },
+    {
+      "name": "bubble_listen_l1",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "frameCount": 4,
+      "durationMs": 90,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 90
+        },
+        {
+          "index": 1,
+          "durationMs": 90
+        },
+        {
+          "index": 2,
+          "durationMs": 90
+        },
+        {
+          "index": 3,
+          "durationMs": 90
+        }
+      ]
+    },
+    {
+      "name": "bubble_listen_l2",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "frameCount": 4,
+      "durationMs": 90,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 90
+        },
+        {
+          "index": 1,
+          "durationMs": 90
+        },
+        {
+          "index": 2,
+          "durationMs": 90
+        },
+        {
+          "index": 3,
+          "durationMs": 90
+        }
+      ]
+    },
+    {
+      "name": "bubble_process",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "frameCount": 6,
+      "durationMs": 140,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 140
+        },
+        {
+          "index": 1,
+          "durationMs": 140
+        },
+        {
+          "index": 2,
+          "durationMs": 140
+        },
+        {
+          "index": 3,
+          "durationMs": 140
+        },
+        {
+          "index": 4,
+          "durationMs": 140
+        },
+        {
+          "index": 5,
+          "durationMs": 140
+        }
+      ]
+    },
+    {
+      "name": "bubble_success",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "frameCount": 4,
+      "durationMs": 120,
+      "loop": false,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 120
+        },
+        {
+          "index": 1,
+          "durationMs": 120
+        },
+        {
+          "index": 2,
+          "durationMs": 120
+        },
+        {
+          "index": 3,
+          "durationMs": 120
+        }
+      ]
+    },
+    {
+      "name": "bubble_error",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "frameCount": 4,
+      "durationMs": 160,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 160
+        },
+        {
+          "index": 1,
+          "durationMs": 160
+        },
+        {
+          "index": 2,
+          "durationMs": 160
+        },
+        {
+          "index": 3,
+          "durationMs": 160
+        }
+      ]
+    },
+    {
+      "name": "builder_idle_16",
+      "frameWidth": 16,
+      "frameHeight": 16,
+      "frameCount": 4,
+      "durationMs": 200,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 200
+        },
+        {
+          "index": 1,
+          "durationMs": 200
+        },
+        {
+          "index": 2,
+          "durationMs": 200
+        },
+        {
+          "index": 3,
+          "durationMs": 200
+        }
+      ]
+    },
+    {
+      "name": "builder_hammer_16",
+      "frameWidth": 16,
+      "frameHeight": 16,
+      "frameCount": 4,
+      "durationMs": 80,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 80
+        },
+        {
+          "index": 1,
+          "durationMs": 80
+        },
+        {
+          "index": 2,
+          "durationMs": 80
+        },
+        {
+          "index": 3,
+          "durationMs": 80
+        }
+      ]
+    },
+    {
+      "name": "builder_drill_16",
+      "frameWidth": 16,
+      "frameHeight": 16,
+      "frameCount": 4,
+      "durationMs": 70,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 70
+        },
+        {
+          "index": 1,
+          "durationMs": 70
+        },
+        {
+          "index": 2,
+          "durationMs": 70
+        },
+        {
+          "index": 3,
+          "durationMs": 70
+        }
+      ]
+    },
+    {
+      "name": "builder_weld_16",
+      "frameWidth": 16,
+      "frameHeight": 16,
+      "frameCount": 6,
+      "durationMs": 70,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 70
+        },
+        {
+          "index": 1,
+          "durationMs": 70
+        },
+        {
+          "index": 2,
+          "durationMs": 70
+        },
+        {
+          "index": 3,
+          "durationMs": 70
+        },
+        {
+          "index": 4,
+          "durationMs": 70
+        },
+        {
+          "index": 5,
+          "durationMs": 70
+        }
+      ]
+    },
+    {
+      "name": "builder_idle_24",
+      "frameWidth": 24,
+      "frameHeight": 24,
+      "frameCount": 4,
+      "durationMs": 200,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 200
+        },
+        {
+          "index": 1,
+          "durationMs": 200
+        },
+        {
+          "index": 2,
+          "durationMs": 200
+        },
+        {
+          "index": 3,
+          "durationMs": 200
+        }
+      ]
+    },
+    {
+      "name": "builder_hammer_24",
+      "frameWidth": 24,
+      "frameHeight": 24,
+      "frameCount": 4,
+      "durationMs": 80,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 80
+        },
+        {
+          "index": 1,
+          "durationMs": 80
+        },
+        {
+          "index": 2,
+          "durationMs": 80
+        },
+        {
+          "index": 3,
+          "durationMs": 80
+        }
+      ]
+    },
+    {
+      "name": "builder_drill_24",
+      "frameWidth": 24,
+      "frameHeight": 24,
+      "frameCount": 4,
+      "durationMs": 70,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 70
+        },
+        {
+          "index": 1,
+          "durationMs": 70
+        },
+        {
+          "index": 2,
+          "durationMs": 70
+        },
+        {
+          "index": 3,
+          "durationMs": 70
+        }
+      ]
+    },
+    {
+      "name": "builder_weld_24",
+      "frameWidth": 24,
+      "frameHeight": 24,
+      "frameCount": 6,
+      "durationMs": 70,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 70
+        },
+        {
+          "index": 1,
+          "durationMs": 70
+        },
+        {
+          "index": 2,
+          "durationMs": 70
+        },
+        {
+          "index": 3,
+          "durationMs": 70
+        },
+        {
+          "index": 4,
+          "durationMs": 70
+        },
+        {
+          "index": 5,
+          "durationMs": 70
+        }
+      ]
+    },
+    {
+      "name": "builder_idle_32",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "frameCount": 4,
+      "durationMs": 200,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 200
+        },
+        {
+          "index": 1,
+          "durationMs": 200
+        },
+        {
+          "index": 2,
+          "durationMs": 200
+        },
+        {
+          "index": 3,
+          "durationMs": 200
+        }
+      ]
+    },
+    {
+      "name": "builder_hammer_32",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "frameCount": 4,
+      "durationMs": 80,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 80
+        },
+        {
+          "index": 1,
+          "durationMs": 80
+        },
+        {
+          "index": 2,
+          "durationMs": 80
+        },
+        {
+          "index": 3,
+          "durationMs": 80
+        }
+      ]
+    },
+    {
+      "name": "builder_drill_32",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "frameCount": 4,
+      "durationMs": 70,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 70
+        },
+        {
+          "index": 1,
+          "durationMs": 70
+        },
+        {
+          "index": 2,
+          "durationMs": 70
+        },
+        {
+          "index": 3,
+          "durationMs": 70
+        }
+      ]
+    },
+    {
+      "name": "builder_weld_32",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "frameCount": 6,
+      "durationMs": 70,
+      "loop": true,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 70
+        },
+        {
+          "index": 1,
+          "durationMs": 70
+        },
+        {
+          "index": 2,
+          "durationMs": 70
+        },
+        {
+          "index": 3,
+          "durationMs": 70
+        },
+        {
+          "index": 4,
+          "durationMs": 70
+        },
+        {
+          "index": 5,
+          "durationMs": 70
+        }
+      ]
+    },
+    {
+      "name": "star_trail",
+      "frameWidth": 8,
+      "frameHeight": 8,
+      "frameCount": 6,
+      "durationMs": 80,
+      "loop": false,
+      "frames": [
+        {
+          "index": 0,
+          "durationMs": 80
+        },
+        {
+          "index": 1,
+          "durationMs": 80
+        },
+        {
+          "index": 2,
+          "durationMs": 80
+        },
+        {
+          "index": 3,
+          "durationMs": 80
+        },
+        {
+          "index": 4,
+          "durationMs": 80
+        },
+        {
+          "index": 5,
+          "durationMs": 80
+        }
+      ]
+    }
+  ],
+  "notes": "Slice sheets left-to-right. Prefer @3x frames in drawable-nodpi. Use nearest-neighbour scaling only."
+}
