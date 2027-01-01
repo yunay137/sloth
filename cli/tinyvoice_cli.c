@@ -148,6 +148,10 @@ static void usage(const char *prog) {
         "  --stream          Use real-time chunk streaming mode\n"
         "  --instant <ms>    Enable DFlash2-style speculative live typing hop (e.g. 80)\n"
         "  --no-vad-skip     Disable silence-chunk skipping\n"
+        "  --no-second-pass  Disable full-context re-decode on stream finish\n"
+        "  --no-punct        Disable smart punctuation / casing\n"
+        "  --vocab <pack>    Load a versioned vocabulary pack (.tvocab); repeatable\n"
+        "  --contacts <file> On-device contact names, one display name per line\n"
         "  --beam <N>        Beam width for full-context pass (default: 4, 1=greedy)\n"
         "  --threads <N>     Worker threads (default: 1; use big-core count on phone)\n"
         "  --json            Print raw JSON events/words with timestamps\n"
@@ -160,6 +164,10 @@ int main(int argc, char **argv) {
     const char *audio_path = NULL;
     const char *lang = "en";
     int stream = 0, beam = 4, threads = 1, json_out = 0, bench = 0, instant_ms = 0, vad_skip = 1;
+    int second_pass = 1, punct = 1;
+    const char *vocab_paths[8];
+    int n_vocab = 0;
+    const char *contacts_path = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--model") == 0 && i + 1 < argc) model_path = argv[++i];
@@ -170,6 +178,13 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--stream") == 0) stream = 1;
         else if (strcmp(argv[i], "--instant") == 0 && i + 1 < argc) { stream = 1; instant_ms = atoi(argv[++i]); }
         else if (strcmp(argv[i], "--no-vad-skip") == 0) vad_skip = 0;
+        else if (strcmp(argv[i], "--no-second-pass") == 0) second_pass = 0;
+        else if (strcmp(argv[i], "--no-punct") == 0) punct = 0;
+        else if (strcmp(argv[i], "--vocab") == 0 && i + 1 < argc) {
+            if (n_vocab < 8) vocab_paths[n_vocab++] = argv[++i];
+            else i++;
+        }
+        else if (strcmp(argv[i], "--contacts") == 0 && i + 1 < argc) contacts_path = argv[++i];
         else if (strcmp(argv[i], "--json") == 0) json_out = 1;
         else if (strcmp(argv[i], "--bench") == 0) bench = 1;
         else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) { usage(argv[0]); return 0; }
@@ -193,6 +208,38 @@ int main(int argc, char **argv) {
     size_t n_samples = 0;
     float *pcm = load_wav_16k(audio_path, &n_samples);
     if (!pcm) { tinyasr_free(m); return 1; }
+
+    tinyvoice_vocab *vocab = NULL;
+    if (n_vocab > 0 || contacts_path) {
+        vocab = tinyvoice_vocab_create();
+        char verr[256] = {0};
+        for (int vi = 0; vi < n_vocab; vi++) {
+            if (!tinyvoice_vocab_load_file(vocab, vocab_paths[vi], verr, sizeof verr)) {
+                fprintf(stderr, "error loading vocab: %s\n", verr);
+                tinyvoice_vocab_free(vocab);
+                free(pcm);
+                tinyasr_free(m);
+                return 1;
+            }
+        }
+        if (contacts_path) {
+            FILE *cf = fopen(contacts_path, "rb");
+            if (!cf) {
+                fprintf(stderr, "error: cannot open contacts\n");
+                tinyvoice_vocab_free(vocab);
+                free(pcm);
+                tinyasr_free(m);
+                return 1;
+            }
+            char line[256];
+            while (fgets(line, sizeof line, cf)) {
+                size_t L = strlen(line);
+                while (L && (line[L - 1] == '\n' || line[L - 1] == '\r')) line[--L] = 0;
+                if (L) tinyvoice_vocab_add_contact(vocab, line);
+            }
+            fclose(cf);
+        }
+    }
     double audio_sec = (double)n_samples / 16000.0;
 
     double ti0 = now_sec();
@@ -204,6 +251,9 @@ int main(int argc, char **argv) {
         if (!s) { fprintf(stderr, "error: %s\n", err); free(pcm); tinyasr_free(m); return 1; }
         if (instant_ms > 0) tinyvoice_session_set_instant(s, (uint32_t)instant_ms);
         tinyvoice_session_set_vad_skip(s, vad_skip);
+        tinyvoice_session_set_second_pass(s, second_pass);
+        tinyvoice_session_set_punctuate(s, punct);
+        if (vocab) tinyvoice_session_set_vocab(s, vocab);
         const size_t step = instant_ms > 0 ? (size_t)(instant_ms * 16) : 1600;
         for (size_t off = 0; off < n_samples; off += step) {
             size_t cnt = (off + step <= n_samples) ? step : (n_samples - off);
@@ -225,6 +275,8 @@ int main(int argc, char **argv) {
     } else {
         tinyasr_file *f = tinyasr_file_new(m, lang, (uint32_t)beam, err, sizeof(err));
         if (!f) { fprintf(stderr, "error: %s\n", err); free(pcm); tinyasr_free(m); return 1; }
+        if (vocab) tinyvoice_file_set_vocab(f, vocab);
+        tinyvoice_file_set_punctuate(f, punct);
         tinyasr_file_push(f, pcm, n_samples);
         tinyasr_file_finish(f);
         int piece_idx = 0;
@@ -266,6 +318,7 @@ extern double g_prof_emb_conv, g_prof_cnext, g_prof_emb_out, g_prof_stacks, g_pr
 extern double g_prof_ff, g_prof_attn, g_prof_nonlin, g_prof_sa, g_prof_cm;
 #endif
     free(pcm);
+    tinyvoice_vocab_free(vocab);
     tinyasr_free(m);
 #ifdef TV_PROFILE
     if (g_prof_cnt > 0) {

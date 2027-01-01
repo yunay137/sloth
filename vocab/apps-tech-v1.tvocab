@@ -1,0 +1,50 @@
+# tinyvoice-vocab 1
+# pack-id: apps-tech
+# version: 2027.01.01
+# Separate from the acoustic model. Refresh this file without an app or model update.
+# columns: output <TAB> boost <TAB> spoken forms (comma-separated) <TAB> langs (* or comma list)
+WhatsApp	2.4	whatsapp,whats app,व्हाट्सएप,व्हाट्सऐप,वाट्सऐप	*
+GitHub	2.4	github,git hub,गिटहब,गिट हब	*
+PhonePe	2.4	phonepe,phone pe,फोनपे,फ़ोनपे	*
+Zomato	2.3	zomato,जोमैटो,ज़ोमैटो	*
+Swiggy	2.3	swiggy,स्विगी,स्विग्गी	*
+Paytm	2.3	paytm,pay tm,पेटीएम	*
+Instagram	2.2	instagram,insta,इंस्टाग्राम	*
+YouTube	2.2	youtube,you tube,यूट्यूब	*
+Gmail	2.2	gmail,जीमेल	*
+Kubernetes	2.5	kubernetes,kube,कुबरनेटिस	*
+PyTorch	2.5	pytorch,pie torch,पाईटॉर्च	*
+useEffect	2.6	use effect,useeffect,यूज़ इफेक्ट	*
+npm	2.4	npm,en pee em,एनपीएम	*
+JSON	2.3	json,jay son,जेसन	*
+API	2.2	api,a p i,एपीआई	*
+Claude	2.5	claude,क्लाउड,क्लॉड	*
+Qwen	2.5	qwen,kwen,क्वेन	*
+Grok	2.5	grok,ग्रोक	*
+ChatGPT	2.5	chatgpt,chat gpt,चैट जीपीटी,चैटजीपीटी	*
+Gemini	2.4	gemini,जेमिनी,जेमिनाई	*
+Llama	2.4	llama,लामा	*
+DeepSeek	2.5	deepseek,deep seek,डीपसीक	*
+Mistral	2.4	mistral,मिस्ट्रल	*
+rizz	2.2	rizz,रिज़,रिज	*
+delulu	2.3	delulu,डेलुलु	*
+no cap	2.3	no cap,नो कैप	*
+sus	2.0	sus,सस	*
+bussin	2.3	bussin,bussin',बुसिन	*
+lowkey	2.2	lowkey,low key,लोकी	*
+GOAT	2.2	goat,g o a t,गोट	*
+FOMO	2.2	fomo,f o m o,फोमो	*
+jugaad	2.2	jugaad,jugaad,जुगाड़	*
+yaar	1.8	yaar,यार	*
+bakwas	2.1	bakwas,बकवास	*
+jhakkas	2.2	jhakkas,jhakaas,झकास	*
+bindaas	2.1	bindaas,bindass,बिन्दास	*
+timepass	2.2	timepass,time pass,टाइमपास	*
+funda	2.1	funda,फंडा	*
+scene	1.6	scene,सीन	*
+arre	1.6	arre,अरे	*
+theek hai	1.8	theek hai,thik hai,ठीक है	*
+kya baat	1.8	kya baat,क्या बात	*
+tension mat le	2.0	tension mat le,टेंशन मत ले	*
+OK tata	2.0	ok tata,ओके टाटा	*
+ek minute	1.7	ek minute,एक मिनट	*

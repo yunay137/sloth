@@ -362,7 +362,7 @@ static float *attn_weights_apply(const tv_attn_wts *aw, const float *x, int t,
             float **slot_ptr = mutate ? &ls->pos_pt : &ls->spec_pos_pt[si];
             int *slot_l = mutate ? &ls->pos_left : &ls->spec_pos_left[si];
             int *slot_t = mutate ? &ls->pos_t : &ls->spec_pos_t[si];
-            float *pt_buf = (float *)realloc(*slot_ptr, pt_elems * sizeof(float));
+            float *pt_buf = (float *)tv_xrealloc(*slot_ptr, pt_elems * sizeof(float));
             if (pt_buf) {
                 for (int hh = 0; hh < h; hh++) {
                     float *dst = pt_buf + (size_t)hh * pd * np;
@@ -556,7 +556,7 @@ static void run_layers(const tv_stack *st, float *x, int t, tv_stack_state *st_s
             float **slot_pe = mutate ? &st_state->pe : &st_state->spec_pe[si];
             int *slot_l = mutate ? &st_state->pe_left : &st_state->spec_pe_left[si];
             int *slot_t = mutate ? &st_state->pe_t : &st_state->spec_pe_t[si];
-            float *pb = (float *)realloc(*slot_pe, (size_t)np * pos_dim * sizeof(float));
+            float *pb = (float *)tv_xrealloc(*slot_pe, (size_t)np * pos_dim * sizeof(float));
             if (pb) {
                 *slot_pe = pb;
                 *slot_l = left;
@@ -716,6 +716,7 @@ static float *embed_convs(const tinyasr_models *m, const float *feats, int t, in
 }
 
 float *tv_encode_full(const tinyasr_models *m, const float *feats, int t, int lang, int *out_te) {
+    if (m && m->is_zap) return tv_zap_encode(m, feats, t, lang, 0, 0, out_te);
     int tc = 0;
     float *rows = embed_convs(m, feats, t, 3, &tc);
     if (tc <= 0) { free(rows); *out_te = 0; return NULL; }

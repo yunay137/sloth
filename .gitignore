@@ -6,9 +6,16 @@
 tinyvoice
 blood_tinyvoice_bin
 test_kernels
+test_engine
+test_vocab
+fuzz_load
+fuzz_audio
+bench/__pycache__/
 *.tzf
 *.tzf.gz
 *.wav
+bench/results*.json
+models/
 mobile/android/build_arm64/
 mobile/ios/build/
 blood_tinyvoice/.blood/

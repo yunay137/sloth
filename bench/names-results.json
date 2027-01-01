@@ -1,0 +1,334 @@
+{
+  "modes": {
+    "off": {
+      "name_hits": 0,
+      "name_total": 24,
+      "name_recall": 0.0,
+      "false_triggers": 0,
+      "false_clips": 3,
+      "latency_s": 2.1005184650421143
+    },
+    "pack": {
+      "name_hits": 3,
+      "name_total": 24,
+      "name_recall": 0.125,
+      "false_triggers": 0,
+      "false_clips": 3,
+      "latency_s": 8.490822553634644
+    },
+    "pack_contacts": {
+      "name_hits": 3,
+      "name_total": 24,
+      "name_recall": 0.125,
+      "false_triggers": 0,
+      "false_clips": 3,
+      "latency_s": 8.670185089111328
+    }
+  },
+  "wer": {
+    "en_off": {
+      "n": 40,
+      "wer": 0.1373873873873874
+    },
+    "en_pack": {
+      "n": 40,
+      "wer": 0.13513513513513514
+    },
+    "hi_off": {
+      "n": 40,
+      "wer": 0.08653846153846154
+    },
+    "hi_pack": {
+      "n": 40,
+      "wer": 0.08440170940170941
+    }
+  },
+  "details": [
+    {
+      "mode": "off",
+      "prompt": "Please call Aarav tomorrow.",
+      "text": "",
+      "hits": 0,
+      "n": 1
+    },
+    {
+      "mode": "off",
+      "prompt": "Siddharth and Priyanka are waiting.",
+      "text": "",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "off",
+      "prompt": "Lakshmi met Venkatesh at the station.",
+      "text": "",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "off",
+      "prompt": "Gurpreet spoke with Mohammed.",
+      "text": "Girprit spot when Mohammad.",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "off",
+      "prompt": "Ask Chatterjee, Reddy, Iyer, and Nair.",
+      "text": "",
+      "hits": 0,
+      "n": 4
+    },
+    {
+      "mode": "off",
+      "prompt": "Wei and Fatima joined Yuki and Hans.",
+      "text": "",
+      "hits": 0,
+      "n": 4
+    },
+    {
+      "mode": "off",
+      "prompt": "Kwame sent the note to Priya Sharma.",
+      "text": "Wayne sent a note to Rhya Shama.",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "off",
+      "prompt": "आरव और सिद्धार्थ कल आएंगे",
+      "text": "बहुत अच्छा है।",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "off",
+      "prompt": "लक्ष्मी और प्रियंका बाजार गईं",
+      "text": "बहुत-बहुत",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "off",
+      "prompt": "गुरुप्रीत ने मोहम्मद को फोन किया",
+      "text": "रीतेबद्दल बोल के आसपास।",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "off",
+      "prompt": "Meet Aarav near the GitHub office.",
+      "text": "",
+      "hits": 0,
+      "n": 1
+    },
+    {
+      "mode": "off",
+      "prompt": "The weather is pleasant this morning.",
+      "text": "",
+      "false": 0
+    },
+    {
+      "mode": "off",
+      "prompt": "Please close the window before you leave.",
+      "text": "Please close the window before you leave.",
+      "false": 0
+    },
+    {
+      "mode": "off",
+      "prompt": "आज मौसम बहुत अच्छा है",
+      "text": "मौसम में बोलता हूँ।",
+      "false": 0
+    },
+    {
+      "mode": "pack",
+      "prompt": "Please call Aarav tomorrow.",
+      "text": "Please join our app tomorrow.",
+      "hits": 0,
+      "n": 1
+    },
+    {
+      "mode": "pack",
+      "prompt": "Siddharth and Priyanka are waiting.",
+      "text": "",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "pack",
+      "prompt": "Lakshmi met Venkatesh at the station.",
+      "text": "",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "pack",
+      "prompt": "Gurpreet spoke with Mohammed.",
+      "text": "Gerprit spot when Mohammed",
+      "hits": 1,
+      "n": 2
+    },
+    {
+      "mode": "pack",
+      "prompt": "Ask Chatterjee, Reddy, Iyer, and Nair.",
+      "text": "",
+      "hits": 0,
+      "n": 4
+    },
+    {
+      "mode": "pack",
+      "prompt": "Wei and Fatima joined Yuki and Hans.",
+      "text": "Ryan Adam and Yuki and Hans",
+      "hits": 2,
+      "n": 4
+    },
+    {
+      "mode": "pack",
+      "prompt": "Kwame sent the note to Priya Sharma.",
+      "text": "Wayne sent a note to Rhasharmer.",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "pack",
+      "prompt": "आरव और सिद्धार्थ कल आएंगे",
+      "text": "बहुत अच्छा है।",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "pack",
+      "prompt": "लक्ष्मी और प्रियंका बाजार गईं",
+      "text": "बहुत-बहुत",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "pack",
+      "prompt": "गुरुप्रीत ने मोहम्मद को फोन किया",
+      "text": "रीतेब तो बोल के आए हैं।",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "pack",
+      "prompt": "Meet Aarav near the GitHub office.",
+      "text": "",
+      "hits": 0,
+      "n": 1
+    },
+    {
+      "mode": "pack",
+      "prompt": "The weather is pleasant this morning.",
+      "text": "",
+      "false": 0
+    },
+    {
+      "mode": "pack",
+      "prompt": "Please close the window before you leave.",
+      "text": "Please close the window before you leave.",
+      "false": 0
+    },
+    {
+      "mode": "pack",
+      "prompt": "आज मौसम बहुत अच्छा है",
+      "text": "हाँ, मौसम का है।",
+      "false": 0
+    },
+    {
+      "mode": "pack_contacts",
+      "prompt": "Please call Aarav tomorrow.",
+      "text": "Please join our app tomorrow.",
+      "hits": 0,
+      "n": 1
+    },
+    {
+      "mode": "pack_contacts",
+      "prompt": "Siddharth and Priyanka are waiting.",
+      "text": "",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "pack_contacts",
+      "prompt": "Lakshmi met Venkatesh at the station.",
+      "text": "",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "pack_contacts",
+      "prompt": "Gurpreet spoke with Mohammed.",
+      "text": "Gerprit spot when Mohammed",
+      "hits": 1,
+      "n": 2
+    },
+    {
+      "mode": "pack_contacts",
+      "prompt": "Ask Chatterjee, Reddy, Iyer, and Nair.",
+      "text": "",
+      "hits": 0,
+      "n": 4
+    },
+    {
+      "mode": "pack_contacts",
+      "prompt": "Wei and Fatima joined Yuki and Hans.",
+      "text": "Ryan Adam and Yuki and Hans",
+      "hits": 2,
+      "n": 4
+    },
+    {
+      "mode": "pack_contacts",
+      "prompt": "Kwame sent the note to Priya Sharma.",
+      "text": "Wayne sent a note to Rhasharmer.",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "pack_contacts",
+      "prompt": "आरव और सिद्धार्थ कल आएंगे",
+      "text": "बहुत अच्छा है।",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "pack_contacts",
+      "prompt": "लक्ष्मी और प्रियंका बाजार गईं",
+      "text": "बहुत-बहुत",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "pack_contacts",
+      "prompt": "गुरुप्रीत ने मोहम्मद को फोन किया",
+      "text": "रीतेब तो बोल के आए हैं।",
+      "hits": 0,
+      "n": 2
+    },
+    {
+      "mode": "pack_contacts",
+      "prompt": "Meet Aarav near the GitHub office.",
+      "text": "",
+      "hits": 0,
+      "n": 1
+    },
+    {
+      "mode": "pack_contacts",
+      "prompt": "The weather is pleasant this morning.",
+      "text": "",
+      "false": 0
+    },
+    {
+      "mode": "pack_contacts",
+      "prompt": "Please close the window before you leave.",
+      "text": "Please close the window before you leave.",
+      "false": 0
+    },
+    {
+      "mode": "pack_contacts",
+      "prompt": "आज मौसम बहुत अच्छा है",
+      "text": "हाँ, मौसम का है।",
+      "false": 0
+    }
+  ],
+  "generator": "espeak-ng synthetic, not committed"
+}

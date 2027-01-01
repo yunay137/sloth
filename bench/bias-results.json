@@ -1,0 +1,192 @@
+{
+  "generator": "espeak-ng 1.51 (GPL-3.0), synthetic, not committed",
+  "n_cases": 15,
+  "entity_recall_off": 0.16666666666666666,
+  "entity_recall_on": 0.26666666666666666,
+  "entity_hits_off": 5,
+  "entity_hits_on": 8,
+  "entity_total": 30,
+  "false_trigger_off": 0,
+  "false_trigger_on": 0,
+  "false_clips": 3,
+  "latency_s_off": 6.048206090927124,
+  "latency_s_on": 6.261931419372559,
+  "rows": [
+    {
+      "prompt": "Please send the file on WhatsApp.",
+      "lang": "en",
+      "expect": [
+        "WhatsApp"
+      ],
+      "off": "Please end the file on WhatsApp.",
+      "on": "Please end the file on WhatsApp.",
+      "hit_off": 1,
+      "hit_on": 1
+    },
+    {
+      "prompt": "Open the GitHub repository.",
+      "lang": "en",
+      "expect": [
+        "GitHub"
+      ],
+      "off": "Open the GitHub repository.",
+      "on": "Open a GitHub repository.",
+      "hit_off": 1,
+      "hit_on": 1
+    },
+    {
+      "prompt": "Pay with PhonePe or order on Zomato and Swiggy.",
+      "lang": "en",
+      "expect": [
+        "PhonePe",
+        "Zomato",
+        "Swiggy"
+      ],
+      "off": "",
+      "on": "",
+      "hit_off": 0,
+      "hit_on": 0
+    },
+    {
+      "prompt": "Ask Claude, Qwen, Grok, or ChatGPT.",
+      "lang": "en",
+      "expect": [
+        "Claude",
+        "Qwen",
+        "Grok",
+        "ChatGPT"
+      ],
+      "off": "Ask LordQ&A.",
+      "on": "Ask LordQ&A ChatGPT.",
+      "hit_off": 0,
+      "hit_on": 1
+    },
+    {
+      "prompt": "Gemini, Llama, DeepSeek, and Mistral are model names.",
+      "lang": "en",
+      "expect": [
+        "Gemini",
+        "Llama",
+        "DeepSeek",
+        "Mistral"
+      ],
+      "off": "Gamini, Larma DeepSeek, and Mistrar model names.",
+      "on": "Gamini, Larma DeepSeek and Mistral arm model names.",
+      "hit_off": 1,
+      "hit_on": 2
+    },
+    {
+      "prompt": "Deploy Kubernetes and train with PyTorch.",
+      "lang": "en",
+      "expect": [
+        "Kubernetes",
+        "PyTorch"
+      ],
+      "off": "Deploy Cumber and train with PyTorch.",
+      "on": "Deploy Kubernetes and train with PyTorch.",
+      "hit_off": 1,
+      "hit_on": 2
+    },
+    {
+      "prompt": "Call useEffect after the JSON API returns.",
+      "lang": "en",
+      "expect": [
+        "useEffect",
+        "JSON",
+        "API"
+      ],
+      "off": "",
+      "on": "",
+      "hit_off": 0,
+      "hit_on": 0
+    },
+    {
+      "prompt": "That rizz is delulu, no cap.",
+      "lang": "en",
+      "expect": [
+        "rizz",
+        "delulu",
+        "no cap"
+      ],
+      "off": "",
+      "on": "",
+      "hit_off": 0,
+      "hit_on": 0
+    },
+    {
+      "prompt": "This is sus but the food is bussin, lowkey GOAT, FOMO.",
+      "lang": "en",
+      "expect": [
+        "sus",
+        "bussin",
+        "lowkey",
+        "GOAT",
+        "FOMO"
+      ],
+      "off": "Loki coat, FOMO.",
+      "on": "Loki coat, FOMO.",
+      "hit_off": 1,
+      "hit_on": 1
+    },
+    {
+      "prompt": "व्हाट्सएप पर मैसेज भेजो",
+      "lang": "hi",
+      "expect": [],
+      "off": "बहुत-बहुत.",
+      "on": "bussin.",
+      "hit_off": 0,
+      "hit_on": 0
+    },
+    {
+      "prompt": "फोनपे से पेमेंट करो",
+      "lang": "hi",
+      "expect": [],
+      "off": "वो बेबे में.",
+      "on": "ओके.",
+      "hit_off": 0,
+      "hit_on": 0
+    },
+    {
+      "prompt": "जुगाड़ और झकास बहुत बिन्दास है",
+      "lang": "hi",
+      "expect": [],
+      "off": "",
+      "on": "Zomatore in yourenvironment in bakes.",
+      "hit_off": 0,
+      "hit_on": 0
+    },
+    {
+      "prompt": "यार ठीक है टेंशन मत ले",
+      "lang": "hi",
+      "expect": [],
+      "off": "",
+      "on": "Your fee है pay timepass.",
+      "hit_off": 0,
+      "hit_on": 0
+    },
+    {
+      "prompt": "Claude wrote the code and Grok reviewed it.",
+      "lang": "en",
+      "expect": [
+        "Claude",
+        "Grok"
+      ],
+      "off": "Laude wrote the code and removed it.",
+      "on": "Laude wrote the code and removed it.",
+      "hit_off": 0,
+      "hit_on": 0
+    },
+    {
+      "prompt": "ChatGPT और Grok दोनों ट्राय करो",
+      "lang": "hi",
+      "expect": [
+        "Grok",
+        "ChatGPT"
+      ],
+      "off": "Cath GPT और Roger Warner Dry Carol.",
+      "on": "Cath GPT औरrockValorg ड्राई कर्नल.",
+      "hit_off": 0,
+      "hit_on": 0
+    }
+  ]
+}

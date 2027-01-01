@@ -208,6 +208,24 @@ static void test_fbank_and_vad(void) {
     tv_fbank_free(&fb);
 }
 
+static void test_punctuate(void) {
+    char out[256];
+    int n = tinyvoice_punctuate("en", "ask not what your country can do for you", out, sizeof out);
+    assert(n > 0);
+    assert(out[0] == 'A');
+    assert(out[strlen(out) - 1] == '.');
+    n = tinyvoice_punctuate("en", "what time is it", out, sizeof out);
+    assert(n > 0 && out[strlen(out) - 1] == '?');
+    n = tinyvoice_punctuate("hi-Deva", "आप कैसे हैं", out, sizeof out);
+    assert(n > 0);
+    assert(strstr(out, "?") || strstr(out, "\xe0\xa5\xa4"));
+    n = tinyvoice_punctuate("bn", "আপনি কেমন আছেন", out, sizeof out);
+    assert(n > 0);
+    n = tinyvoice_punctuate("ur", "آپ کیسے ہیں", out, sizeof out);
+    assert(n > 0);
+    printf("[PASS] punctuation / casing / Indic danda helpers\n");
+}
+
 static void test_api_null_safety(void) {
     assert(tinyasr_version() == 10u);
     assert(tinyasr_chunk_ms(NULL) == 0u);
@@ -224,6 +242,7 @@ int main(void) {
     test_i4g64_accuracy();
     test_extra_kernels();
     test_fbank_and_vad();
+    test_punctuate();
     test_api_null_safety();
     printf("ALL UNIT TESTS PASSED.\n");
     return 0;
