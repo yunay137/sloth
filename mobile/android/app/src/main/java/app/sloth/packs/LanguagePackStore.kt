@@ -64,66 +64,61 @@ class LanguagePackStore(
 
     fun importFromUri(uri: Uri, displayName: String?): Result<LanguagePack> {
         val name = (displayName ?: "pack.tzf").substringAfterLast('/')
-        if (!name.endsWith(".tzf", ignoreCase = true) && !name.endsWith(".tzf.gz", ignoreCase = true)) {
-            return Result.failure(IllegalArgumentException("Only .tzf TinyASR packs are accepted"))
-        }
-        if (name.endsWith(".gz", ignoreCase = true)) {
-            return Result.failure(IllegalArgumentException("Decompress .tzf.gz before importing"))
-        }
         val tmp = File(context.cacheDir, "import-${UUID.randomUUID()}.tzf")
-        try {
+        return try {
             context.contentResolver.openInputStream(uri)?.use { input ->
-                tmp.outputStream().use { output ->
-                    val buf = ByteArray(64 * 1024)
-                    var total = 0L
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        total += n
-                        if (total > MAX_BYTES) {
-                            return Result.failure(IllegalArgumentException("Pack exceeds 256 MB limit"))
-                        }
-                        output.write(buf, 0, n)
-                    }
-                }
+                PackIo.copyMaybeGunzip(input, tmp, MAX_BYTES)
             } ?: return Result.failure(IllegalArgumentException("Could not read the selected file"))
-
-            if (tmp.length() < 16) {
-                return Result.failure(IllegalArgumentException("File is too small to be a .tzf model"))
-            }
-            val magic = ByteArray(4)
-            tmp.inputStream().use { it.read(magic) }
-            if (String(magic) != "TZF1" &&
-                String(magic) != "TZF2" &&
-                String(magic) != "TZF3" &&
-                String(magic) != "TZF4" &&
-                String(magic) != "TZF5" &&
-                String(magic) != "TZF6" &&
-                String(magic) != "TZF7"
-            ) {
-                // TZF magic is 4 bytes; versions after TZF1 still start with TZF
-                if (!(magic[0] == 'T'.code.toByte() && magic[1] == 'Z'.code.toByte() && magic[2] == 'F'.code.toByte())) {
-                    return Result.failure(IllegalArgumentException("File is not a TinyASR .tzf pack"))
-                }
-            }
-
-            val languages = validator.validate(tmp).getOrElse { err ->
-                return Result.failure(err)
-            }
-            val id = UUID.randomUUID().toString()
-            val destName = "$id.tzf"
-            val dest = File(dir, destName)
-            tmp.copyTo(dest, overwrite = true)
-            val pack = InstalledLanguagePack(id, name.removeSuffix(".tzf"), destName, languages)
-            val packs = list().toMutableList()
-            packs += pack
-            writeIndex(packs)
-            if (prefs.selectedPackId == null) select(id)
-            return Result.success(pack)
+            installValidated(tmp, friendlyName(name))
+        } catch (e: Exception) {
+            Result.failure(e)
         } finally {
             tmp.delete()
         }
     }
+
+    fun importFromFile(file: File, displayName: String): Result<LanguagePack> {
+        val tmp = File(context.cacheDir, "import-${UUID.randomUUID()}.tzf")
+        return try {
+            file.inputStream().use { input ->
+                PackIo.copyMaybeGunzip(input, tmp, MAX_BYTES)
+            }
+            installValidated(tmp, friendlyName(displayName))
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    private fun installValidated(tmp: File, name: String): Result<LanguagePack> {
+        if (tmp.length() < 16) {
+            return Result.failure(IllegalArgumentException("File is too small to be a .tzf model"))
+        }
+        val magic = ByteArray(4)
+        tmp.inputStream().use { it.read(magic) }
+        if (!PackIo.isTzf(magic)) {
+            return Result.failure(IllegalArgumentException("File is not a TinyASR .tzf pack"))
+        }
+        val languages = validator.validate(tmp).getOrElse { err ->
+            return Result.failure(err)
+        }
+        val id = UUID.randomUUID().toString()
+        val destName = "$id.tzf"
+        val dest = File(dir, destName)
+        tmp.copyTo(dest, overwrite = true)
+        val pack = InstalledLanguagePack(id, name, destName, languages)
+        val packs = list().toMutableList()
+        packs.removeAll { it.name == name }
+        packs += pack
+        writeIndex(packs)
+        select(id)
+        prefs.sessionLang = languages.firstOrNull { it == "en" || it == "hi" } ?: languages.first()
+        return Result.success(pack)
+    }
+
+    private fun friendlyName(raw: String): String =
+        raw.removeSuffix(".gz").removeSuffix(".tzf").ifBlank { "pack" }
 
     private fun writeIndex(packs: List<LanguagePack>) {
         val arr = JSONArray()

@@ -85,6 +85,21 @@
             android:text="@string/enable_overlay" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_download_en"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/touch"
+            android:layout_marginTop="@dimen/space_s"
+            android:text="@string/download_english" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_download_hi"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/touch"
+            android:layout_marginTop="@dimen/space_s"
+            android:text="@string/download_hindi" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_import"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="match_parent"

@@ -75,8 +75,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 #### Setup
 1. Open Sloth and allow the microphone.
 2. Tap **Turn on the bubble** and enable the Sloth accessibility service.
-3. Import a decompressed `.tzf` pack. The file is copied into app storage and loaded once to validate it (PR #1 load checks).
-4. Pick the session language.
+3. Tap **Download English** or **Download Hindi**. The app fetches the official Apache-2.0 TinyASR pack, unpacks it, and validates it.
+4. Or import a `.tzf` / `.tzf.gz` file yourself.
+5. Pick the session language.
 
 #### Permissions
 - `RECORD_AUDIO` for dictation
@@ -89,7 +90,12 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - **Bubble:** open any app, focus a text field so the keyboard is up. Tap the bubble to dictate into that field. Drag to move. Hold to hide. Re-enable from settings.
 - **Creature:** while dictating, a builder sprite sits near the cursor and follows the sprite manifest in `assets/sprites/creature.json`.
 - **Widget:** add the Sloth widget, tap Dictate, Stop. Text is handed to notes (see below).
-- **Packs:** import, tap the pack list to cycle selection, remove a pack.
+- **Packs:** download English or Hindi, import a file, tap the pack list to cycle selection, remove a pack.
+
+Official download URLs:
+- English: `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-es-it-pt.tzf.gz` (also speaks Spanish, Italian, Portuguese)
+- Hindi: `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/hi-mr-ur.tzf.gz` (also speaks Marathi and Urdu)
+- Other Indic packs on the same repo: `bn.tzf.gz`, `gu-bn-pa-si-or-as.tzf.gz`, `ta-te-kn-ml.tzf.gz`
 
 #### Insertion and limits
 Text is written with `ACTION_SET_TEXT`, falling back to paste. Existing text and cursor position are preserved. Password fields are skipped. Some apps block accessibility or ignore `SET_TEXT`. Keyboard detection uses accessibility window type `TYPE_INPUT_METHOD`. WebViews and custom editors may not expose a cursor, so the creature falls back to field bounds.

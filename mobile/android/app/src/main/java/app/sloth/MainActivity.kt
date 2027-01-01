@@ -21,6 +21,9 @@ import app.sloth.dictation.FieldComposer
 import app.sloth.dictation.FieldSnapshot
 import app.sloth.notes.NoteSink
 import app.sloth.packs.LanguagePackStore
+import app.sloth.packs.OfficialPack
+import app.sloth.packs.OfficialPacks
+import app.sloth.packs.PackDownloader
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
 
@@ -64,8 +67,14 @@ class MainActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.btn_a11y).setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
+        findViewById<MaterialButton>(R.id.btn_download_en).setOnClickListener {
+            downloadPack(OfficialPacks.ENGLISH)
+        }
+        findViewById<MaterialButton>(R.id.btn_download_hi).setOnClickListener {
+            downloadPack(OfficialPacks.HINDI)
+        }
         findViewById<MaterialButton>(R.id.btn_import).setOnClickListener {
-            pickPack.launch(arrayOf("application/octet-stream", "*/*"))
+            pickPack.launch(arrayOf("application/octet-stream", "application/gzip", "*/*"))
         }
         findViewById<MaterialButton>(R.id.btn_delete_pack).setOnClickListener {
             store.selected()?.let {
@@ -207,6 +216,38 @@ class MainActivity : AppCompatActivity() {
         val rendered = FieldComposer.render(snap, dictated)
         testBox.setText(rendered.text)
         testBox.setSelection(rendered.cursor.coerceIn(0, rendered.text.length))
+    }
+
+    private fun downloadPack(pack: OfficialPack) {
+        status.text = getString(R.string.downloading, pack.title, 0)
+        Thread {
+            val result =
+                runCatching {
+                    val file =
+                        PackDownloader(this).download(pack) { pct ->
+                            runOnUiThread {
+                                status.text = getString(R.string.downloading, pack.title, pct)
+                            }
+                        }
+                    store.importFromFile(file, pack.fileName).getOrThrow().also {
+                        file.delete()
+                    }
+                }
+            runOnUiThread {
+                result.fold(
+                    onSuccess = {
+                        prefs.sessionLang = pack.defaultLang
+                        toast("${pack.title} is ready")
+                        refreshPacks()
+                        refreshStatus()
+                    },
+                    onFailure = {
+                        toast(it.message ?: "Download failed")
+                        refreshStatus()
+                    }
+                )
+            }
+        }.start()
     }
 
     private fun pickNotesApp() {
