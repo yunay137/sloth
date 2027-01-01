@@ -123,6 +123,10 @@ Measured on `jfk.wav` (11.00 s, `en-es-it-pt.tzf`, 4 threads):
 - `tests/test_kernels.c` — Kernel accuracy, microbenchmark, fbank, VAD, and API tests
 - `mobile/android/`, `mobile/ios/` — Smartphone build scripts and voice-to-type bridges
 
+## Visual identity
+
+Character art, sprite sheets, launcher icons, onboarding illustrations, and Material 3 tokens live in [`design/`](design/README.md). Android-ready copies are in `mobile/android/sloth-res/`. Rebuild with `python3 design/generate_assets.py`.
+
 ## License
 
 Apache-2.0 (matching `TelegramMessenger/TinyASR`).
