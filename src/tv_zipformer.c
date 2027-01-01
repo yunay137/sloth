@@ -1,5 +1,7 @@
 #include "tv_internal.h"
-#if defined(__aarch64__) || defined(_M_ARM64)
+#if defined(TV_FORCE_SCALAR)
+/* Portable C11 encoder helpers only. */
+#elif defined(__aarch64__) || defined(_M_ARM64)
 #include <arm_neon.h>
 #define TV_ZF_NEON 1
 #elif defined(__AVX2__)

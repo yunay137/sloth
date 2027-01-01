@@ -3,7 +3,12 @@ CFLAGS  ?= -O3 -std=c11 -Wall -Wextra -Wpedantic -fPIC -D_POSIX_C_SOURCE=200809L
 LDFLAGS ?= -lm -lpthread
 
 UNAME_M := $(shell uname -m)
-ifeq ($(ARCH_FLAGS),)
+ifeq ($(SCALAR),1)
+  ARCH_FLAGS := -DTV_FORCE_SCALAR
+  ifeq ($(UNAME_M),x86_64)
+    ARCH_FLAGS += -march=x86-64 -mno-avx -mno-avx2 -mno-fma
+  endif
+else ifeq ($(ARCH_FLAGS),)
   ifeq ($(UNAME_M),x86_64)
     ARCH_FLAGS := -mavx2 -mfma -mf16c
   else ifeq ($(UNAME_M),aarch64)

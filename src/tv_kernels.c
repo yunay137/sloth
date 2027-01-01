@@ -1,6 +1,8 @@
 #include "tv_internal.h"
 
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(TV_FORCE_SCALAR)
+/* Portable C11 kernels only. */
+#elif defined(__x86_64__) || defined(_M_X64)
 #if defined(__AVX2__)
 #include <immintrin.h>
 #define TV_USE_AVX2 1

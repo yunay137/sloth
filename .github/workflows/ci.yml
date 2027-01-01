@@ -28,12 +28,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build scalar backend with -Werror
-        run: make -j$(nproc) ARCH_FLAGS= CFLAGS="-O3 -std=c11 -Wall -Wextra -Wpedantic -Werror -fPIC -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE"
+        run: make -j$(nproc) SCALAR=1 CFLAGS="-O3 -std=c11 -Wall -Wextra -Wpedantic -Werror -fPIC -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE"
       - name: Unit tests
-        run: make test ARCH_FLAGS= CFLAGS="-O3 -std=c11 -Wall -Wextra -Wpedantic -Werror -fPIC -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE"
+        run: make test SCALAR=1 CFLAGS="-O3 -std=c11 -Wall -Wextra -Wpedantic -Werror -fPIC -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE"
       - name: Confirm scalar backend
         run: |
-          make tinyvoice ARCH_FLAGS= CFLAGS="-O3 -std=c11 -Wall -Wextra -Wpedantic -Werror -fPIC -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE"
+          make tinyvoice SCALAR=1 CFLAGS="-O3 -std=c11 -Wall -Wextra -Wpedantic -Werror -fPIC -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE"
           ./tinyvoice --help 2>&1 | grep -q 'backend: scalar-c11'
 
   sanitizers:
