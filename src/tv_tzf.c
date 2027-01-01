@@ -96,6 +96,7 @@ static char *read_str(tzf_src *s) {
     uint16_t n = 0;
     if (!read_u16(s, &n)) return NULL;
     char *p = (char *)tv_malloc((size_t)n + 1);
+    if (!p) return NULL;
     if (n > 0 && !src_read(s, p, n)) {
         free(p);
         return NULL;
@@ -154,6 +155,7 @@ static char *tv_strdup(const char *s) {
     if (!s) return NULL;
     size_t n = strlen(s);
     char *p = (char *)tv_malloc(n + 1);
+    if (!p) return NULL;
     memcpy(p, s, n + 1);
     return p;
 }
@@ -367,6 +369,10 @@ static int parse_tzf_header(tzf_file *f, char *err, size_t err_len) {
     }
     f->n_cfg = (int)n_cfg;
     f->cfg = (tzf_cfg_kv *)tv_calloc(n_cfg, sizeof(tzf_cfg_kv));
+    if (!f->cfg) {
+        tv_set_err(err, err_len, "out of memory");
+        return 0;
+    }
     for (uint32_t i = 0; i < n_cfg; i++) {
         f->cfg[i].key = read_str(&f->src);
         if (!f->cfg[i].key || !read_i32(&f->src, &f->cfg[i].val)) {
@@ -383,6 +389,10 @@ static int parse_tzf_header(tzf_file *f, char *err, size_t err_len) {
         }
         f->n_txt = (int)n_txt;
         f->txt = (tzf_txt_kv *)tv_calloc(n_txt, sizeof(tzf_txt_kv));
+        if (!f->txt) {
+            tv_set_err(err, err_len, "out of memory");
+            return 0;
+        }
         for (uint32_t i = 0; i < n_txt; i++) {
             f->txt[i].key = read_str(&f->src);
             f->txt[i].val = read_str(&f->src);
@@ -400,6 +410,10 @@ static int parse_tzf_header(tzf_file *f, char *err, size_t err_len) {
     }
     f->n_tensors = (int)n_t;
     f->tensors = (tzf_meta *)tv_calloc(n_t, sizeof(tzf_meta));
+    if (!f->tensors) {
+        tv_set_err(err, err_len, "out of memory");
+        return 0;
+    }
     for (uint32_t i = 0; i < n_t; i++) {
         tzf_meta *tm = &f->tensors[i];
         tm->name = read_str(&f->src);
@@ -460,6 +474,10 @@ static int parse_tzf_header(tzf_file *f, char *err, size_t err_len) {
     }
     f->n_pieces = (int)n_p;
     f->pieces = (char **)tv_calloc(n_p, sizeof(char *));
+    if (!f->pieces) {
+        tv_set_err(err, err_len, "out of memory");
+        return 0;
+    }
     for (uint32_t i = 0; i < n_p; i++) {
         f->pieces[i] = read_str(&f->src);
         if (!f->pieces[i]) {
@@ -524,6 +542,10 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
     }
 
     tinyasr_models *m = (tinyasr_models *)tv_calloc(1, sizeof(*m));
+    if (!m) {
+        tv_set_err(err, err_len, "out of memory");
+        return NULL;
+    }
     m->n_stacks = n_stacks;
     m->pos_dim = pos_dim;
     m->left = left;
@@ -531,8 +553,18 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
     m->context = context;
     m->n_langs = n_langs;
     m->stacks = (tv_stack *)tv_calloc((size_t)n_stacks, sizeof(tv_stack));
+    if (!m->stacks) {
+        tinyasr_free(m);
+        tv_set_err(err, err_len, "out of memory");
+        return NULL;
+    }
     tv_fbank_init(&m->fb);
     m->pool = tv_pool_create(1);
+    if (!m->pool) {
+        tinyasr_free(m);
+        tv_set_err(err, err_len, "out of memory");
+        return NULL;
+    }
 
     for (int s = 0; s < n_stacks; s++) {
         char k[64];
@@ -550,6 +582,10 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
         st->ds = ds;
         st->n_layers = nl;
         st->layers = (tv_layer *)tv_calloc((size_t)nl, sizeof(tv_layer));
+        if (!st->layers) {
+            st->n_layers = 0;
+            goto fail;
+        }
         int half = kernel / 2 + 1;
         int hid = 3 * dim / 4;
 
@@ -721,6 +757,7 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
 
     /* Languages */
     m->langs = (tv_lang_info *)tv_calloc((size_t)n_langs, sizeof(tv_lang_info));
+    if (!m->langs) goto fail;
     for (int k = 0; k < n_langs; k++) {
         char key[64];
         snprintf(key, sizeof(key), "lang.%d", k);
@@ -1008,9 +1045,9 @@ void tinyasr_free(tinyasr_models *m) {
     tv_linear_free(&m->embed.out);
     free(m->embed.norm.bias);
 
-    for (int s = 0; s < m->n_stacks; s++) {
+    for (int s = 0; m->stacks && s < m->n_stacks; s++) {
         tv_stack *st = &m->stacks[s];
-        for (int l = 0; l < st->n_layers; l++) {
+        for (int l = 0; st->layers && l < st->n_layers; l++) {
             tv_layer *ly = &st->layers[l];
             tv_linear_free(&ly->attn.in_proj);
             tv_linear_free(&ly->attn.pos);

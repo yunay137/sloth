@@ -362,8 +362,8 @@ static float *attn_weights_apply(const tv_attn_wts *aw, const float *x, int t,
             float **slot_ptr = mutate ? &ls->pos_pt : &ls->spec_pos_pt[si];
             int *slot_l = mutate ? &ls->pos_left : &ls->spec_pos_left[si];
             int *slot_t = mutate ? &ls->pos_t : &ls->spec_pos_t[si];
-            float *pt_buf = (float *)realloc(*slot_ptr, pt_elems * sizeof(float));
-            if (pt_buf) {
+            float *pt_buf = *slot_ptr;
+            if (tv_realloc((void **)&pt_buf, pt_elems * sizeof(float))) {
                 for (int hh = 0; hh < h; hh++) {
                     float *dst = pt_buf + (size_t)hh * pd * np;
                     for (int n = 0; n < np; n++) {
@@ -556,8 +556,8 @@ static void run_layers(const tv_stack *st, float *x, int t, tv_stack_state *st_s
             float **slot_pe = mutate ? &st_state->pe : &st_state->spec_pe[si];
             int *slot_l = mutate ? &st_state->pe_left : &st_state->spec_pe_left[si];
             int *slot_t = mutate ? &st_state->pe_t : &st_state->spec_pe_t[si];
-            float *pb = (float *)realloc(*slot_pe, (size_t)np * pos_dim * sizeof(float));
-            if (pb) {
+            float *pb = *slot_pe;
+            if (tv_realloc((void **)&pb, (size_t)np * pos_dim * sizeof(float))) {
                 *slot_pe = pb;
                 *slot_l = left;
                 *slot_t = t;

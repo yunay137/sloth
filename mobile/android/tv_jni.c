@@ -99,7 +99,10 @@ Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionPush(JNIEnv *env, jobject t
     (void)thiz;
     tinyasr_session *s = (tinyasr_session *)(intptr_t)session;
     if (!s || !pcm || count <= 0) return NULL;
+    jsize len = (*env)->GetArrayLength(env, pcm);
+    if (count > len) return NULL;
     jfloat *buf = (*env)->GetFloatArrayElements(env, pcm, NULL);
+    if (!buf) return NULL;
     const char *json = tinyasr_session_push(s, buf, (size_t)count);
     (*env)->ReleaseFloatArrayElements(env, pcm, buf, JNI_ABORT);
     return json ? (*env)->NewStringUTF(env, json) : NULL;
@@ -129,6 +132,7 @@ Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionPushPcm16Direct(
 JNIEXPORT jstring JNICALL
 Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionFinish(JNIEnv *env, jobject thiz, jlong session) {
     (void)thiz;
+    if (!session) return NULL;
     const char *json = tinyasr_session_finish((tinyasr_session *)(intptr_t)session);
     return json ? (*env)->NewStringUTF(env, json) : NULL;
 }

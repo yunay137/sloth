@@ -963,6 +963,10 @@ static void run_linear(const tv_linear *l, const float *x, int m, float *y, tv_p
             xq = (int8_t *)tv_malloc(total_q);
             xs = (float *)tv_malloc(total_g * sizeof(float));
             xsum = (int32_t *)tv_malloc(total_g * sizeof(int32_t));
+            if (!xq || !xs || !xsum) {
+                free(xq); free(xs); free(xsum);
+                return;
+            }
         }
         if (l->group == 64) {
             for (int i = 0; i < m; i++) {
