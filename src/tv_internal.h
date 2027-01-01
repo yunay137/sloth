@@ -140,6 +140,10 @@ static inline void tv_arena_maybe_free(const tv_arena *a, void *ptr) {
     if (ptr && !tv_arena_owns(a, ptr)) free(ptr);
 }
 
+/* ---------- Runtime CPU feature probes ---------- */
+int tv_cpu_has_dotprod(void);
+int tv_cpu_has_i8mm(void);
+
 /* ---------- Thread pool ---------- */
 typedef struct tv_pool tv_pool;
 
@@ -147,6 +151,8 @@ tv_pool *tv_pool_create(uint32_t threads);
 void tv_pool_destroy(tv_pool *p);
 void tv_pool_set_threads(tv_pool *p, uint32_t threads);
 void tv_pool_set_callback(tv_pool *p, tinyasr_parallel_for fn, void *user, uint32_t threads);
+void tv_pool_set_power_mode(tv_pool *p, int mode);
+int tv_pool_get_power_mode(const tv_pool *p);
 uint32_t tv_pool_threads(const tv_pool *p);
 void tv_pool_run(tv_pool *p, size_t count, size_t work, tinyasr_task task, void *ctx);
 
@@ -174,6 +180,9 @@ typedef struct {
 void tv_linear_free(tv_linear *l);
 void tv_linear_apply(const tv_linear *l, const float *x, int m, float *y, tv_pool *pool);
 void tv_linear_apply_single_thread(const tv_linear *l, const float *x, int m, float *y);
+int tv_compiled_dotprod_available(void);
+int32_t tv_dot_i4g64_neon_dotprod(const uint8_t *wp, const int8_t *xq, int32_t xsum);
+void tv_linear_i4g64_neon_dotprod(const tv_linear *l, const int8_t *xq, const float *xs, const int32_t *xsum, float *y, int m, int n0, int n1);
 
 /* Vectorized kernels */
 void tv_swoosh_l(float *x, size_t n);
@@ -214,9 +223,11 @@ typedef struct {
     int speech_frames;
     int sil_frames;
     int in_speech;
+    int aggressiveness; /* 0=sensitive, 1=balanced, 2=aggressive */
 } tv_vad;
 
 void tv_vad_init(tv_vad *v, float on_thresh, float off_thresh);
+void tv_vad_set_aggressiveness(tv_vad *v, int level);
 /* Feed 16 kHz mono chunk; returns probability [0..1] and updates in_speech. */
 float tv_vad_process(tv_vad *v, const float *pcm, size_t n);
 

@@ -22,9 +22,8 @@
 const char *tinyvoice_backend_name(void) {
 #if defined(TV_USE_I8MM)
     return "arm64-neon-i8mm";
-#elif defined(TV_USE_DOTPROD)
-    return "arm64-neon-dotprod";
 #elif defined(TV_USE_NEON)
+    if (tv_compiled_dotprod_available() && tv_cpu_has_dotprod()) return "arm64-neon-dotprod";
     return "arm64-neon";
 #elif defined(TV_USE_AVX2)
   #if defined(__AVXVNNI__)
@@ -302,6 +301,9 @@ static inline int32_t dot_i4g_generic(const uint8_t *wp, const int8_t *xq, int g
 #endif
 #if defined(TV_USE_NEON)
     if (group == 64) {
+        if (tv_compiled_dotprod_available() && tv_cpu_has_dotprod()) {
+            return tv_dot_i4g64_neon_dotprod(wp, xq, xsum);
+        }
         const uint8x16_t mask = vdupq_n_u8(0x0f);
         int32x4_t acc = vdupq_n_s32(0);
         uint8x16_t raw0 = vld1q_u8(wp);
@@ -314,18 +316,11 @@ static inline int32_t dot_i4g_generic(const uint8_t *wp, const int8_t *xq, int g
         int8x16_t xe1 = vld1q_s8(xq + 16);
         int8x16_t xo0 = vld1q_s8(xq + 32);
         int8x16_t xo1 = vld1q_s8(xq + 48);
-  #if defined(TV_USE_DOTPROD)
-        acc = vdotq_s32(acc, we0, xe0);
-        acc = vdotq_s32(acc, wo0, xo0);
-        acc = vdotq_s32(acc, we1, xe1);
-        acc = vdotq_s32(acc, wo1, xo1);
-  #else
         int16x8_t p0 = vmlal_s8(vmull_s8(vget_low_s8(we0), vget_low_s8(xe0)), vget_high_s8(we0), vget_high_s8(xe0));
         int16x8_t p1 = vmlal_s8(vmull_s8(vget_low_s8(wo0), vget_low_s8(xo0)), vget_high_s8(wo0), vget_high_s8(xo0));
         int16x8_t p2 = vmlal_s8(vmull_s8(vget_low_s8(we1), vget_low_s8(xe1)), vget_high_s8(we1), vget_high_s8(xe1));
         int16x8_t p3 = vmlal_s8(vmull_s8(vget_low_s8(wo1), vget_low_s8(xo1)), vget_high_s8(wo1), vget_high_s8(xo1));
         acc = vaddq_s32(acc, vpaddlq_s16(vaddq_s16(vaddq_s16(p0, p1), vaddq_s16(p2, p3))));
-  #endif
         return vaddvq_s32(acc) - 8 * xsum;
     }
 #endif
@@ -560,9 +555,12 @@ static void linear_rows_task(void *vctx, size_t blk) {
         }
 #elif defined(TV_USE_NEON)
         if (g == 64) {
-            const uint8x16_t mask = vdupq_n_u8(0x0f);
+            if (tv_compiled_dotprod_available() && tv_cpu_has_dotprod()) {
+                tv_linear_i4g64_neon_dotprod(l, c->xq, c->xs, c->xsum, c->y, m, n0, n1);
+                return;
+            }
             int i = 0;
-            /* 4-activation x 1-weight-row NEON dotprod kernel (fastest on SM8850 Oryon!) */
+            /* Baseline ARMv8.0-A NEON path (no dotprod required; zero SIGILL on older 64-bit SoCs). */
             for (; i + 4 <= m; i += 4) {
                 const int8_t *q0 = c->xq + (size_t)(i + 0) * k_pad;
                 const int8_t *q1 = c->xq + (size_t)(i + 1) * k_pad;
@@ -583,48 +581,6 @@ static void linear_rows_task(void *vctx, size_t blk) {
                 for (int r = n0; r < n1; r++) {
                     const uint8_t *wp = l->q + (size_t)r * row_bytes;
                     const float *ws = l->s + (size_t)r * ng;
-  #if defined(TV_USE_DOTPROD)
-                    float32x4_t acc = vdupq_n_f32(l->bias ? l->bias[r] : 0.0f);
-                    for (int gg = 0; gg < ng; gg++) {
-                        int off = gg * 64;
-                        uint8x16_t raw0 = vld1q_u8(wp + gg * 32);
-                        uint8x16_t raw1 = vld1q_u8(wp + gg * 32 + 16);
-                        int8x16_t we0 = vreinterpretq_s8_u8(vandq_u8(raw0, mask));
-                        int8x16_t wo0 = vreinterpretq_s8_u8(vshrq_n_u8(raw0, 4));
-                        int8x16_t we1 = vreinterpretq_s8_u8(vandq_u8(raw1, mask));
-                        int8x16_t wo1 = vreinterpretq_s8_u8(vshrq_n_u8(raw1, 4));
-                        int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0), a3 = vdupq_n_s32(0);
-                        a0 = vdotq_s32(a0, we0, vld1q_s8(q0 + off));
-                        a0 = vdotq_s32(a0, we1, vld1q_s8(q0 + off + 16));
-                        a0 = vdotq_s32(a0, wo0, vld1q_s8(q0 + off + 32));
-                        a0 = vdotq_s32(a0, wo1, vld1q_s8(q0 + off + 48));
-
-                        a1 = vdotq_s32(a1, we0, vld1q_s8(q1 + off));
-                        a1 = vdotq_s32(a1, we1, vld1q_s8(q1 + off + 16));
-                        a1 = vdotq_s32(a1, wo0, vld1q_s8(q1 + off + 32));
-                        a1 = vdotq_s32(a1, wo1, vld1q_s8(q1 + off + 48));
-
-                        a2 = vdotq_s32(a2, we0, vld1q_s8(q2 + off));
-                        a2 = vdotq_s32(a2, we1, vld1q_s8(q2 + off + 16));
-                        a2 = vdotq_s32(a2, wo0, vld1q_s8(q2 + off + 32));
-                        a2 = vdotq_s32(a2, wo1, vld1q_s8(q2 + off + 48));
-
-                        a3 = vdotq_s32(a3, we0, vld1q_s8(q3 + off));
-                        a3 = vdotq_s32(a3, we1, vld1q_s8(q3 + off + 16));
-                        a3 = vdotq_s32(a3, wo0, vld1q_s8(q3 + off + 32));
-                        a3 = vdotq_s32(a3, wo1, vld1q_s8(q3 + off + 48));
-
-                        int32x4_t d4 = vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3));
-                        int32x4_t zv = { z0[gg], z1[gg], z2[gg], z3[gg] };
-                        float32x4_t df = vcvtq_f32_s32(vmlsq_n_s32(d4, zv, 8));
-                        float32x4_t sv = { s0[gg], s1[gg], s2[gg], s3[gg] };
-                        acc = vfmaq_f32(acc, df, vmulq_n_f32(sv, ws[gg]));
-                    }
-                    y0[r] = vgetq_lane_f32(acc, 0);
-                    y1[r] = vgetq_lane_f32(acc, 1);
-                    y2[r] = vgetq_lane_f32(acc, 2);
-                    y3[r] = vgetq_lane_f32(acc, 3);
-  #else
                     float b = l->bias ? l->bias[r] : 0.0f;
                     float acc0 = b, acc1 = b, acc2 = b, acc3 = b;
                     for (int gg = 0; gg < ng; gg++) {
@@ -636,55 +592,14 @@ static void linear_rows_task(void *vctx, size_t blk) {
                         acc3 += (float)dot_i4g_generic(wp + gg * 32, q3 + off, 64, z3[gg]) * (wsg * s3[gg]);
                     }
                     y0[r] = acc0; y1[r] = acc1; y2[r] = acc2; y3[r] = acc3;
-  #endif
                 }
             }
-            /* Fast 4-output-row NEON dotprod kernel for remaining activations (including M=1 joiner!) */
             for (; i < m; i++) {
                 const int8_t *qi = c->xq + (size_t)i * k_pad;
                 const float *si = c->xs + (size_t)i * ng;
                 const int32_t *zi = c->xsum + (size_t)i * ng;
                 float *yi = c->y + (size_t)i * rows;
-                int r = n0;
-  #if defined(TV_USE_DOTPROD)
-                for (; r + 4 <= n1; r += 4) {
-                    const uint8_t *w0 = l->q + (size_t)(r + 0) * row_bytes;
-                    const uint8_t *w1 = l->q + (size_t)(r + 1) * row_bytes;
-                    const uint8_t *w2 = l->q + (size_t)(r + 2) * row_bytes;
-                    const uint8_t *w3 = l->q + (size_t)(r + 3) * row_bytes;
-                    const float *ws0 = l->s + (size_t)(r + 0) * ng;
-                    const float *ws1 = l->s + (size_t)(r + 1) * ng;
-                    const float *ws2 = l->s + (size_t)(r + 2) * ng;
-                    const float *ws3 = l->s + (size_t)(r + 3) * ng;
-                    float32x4_t acc = l->bias ? vld1q_f32(l->bias + r) : vdupq_n_f32(0.0f);
-                    for (int gg = 0; gg < ng; gg++) {
-                        int off = gg * 64;
-                        int8x16_t xe0 = vld1q_s8(qi + off);
-                        int8x16_t xe1 = vld1q_s8(qi + off + 16);
-                        int8x16_t xo0 = vld1q_s8(qi + off + 32);
-                        int8x16_t xo1 = vld1q_s8(qi + off + 48);
-                        int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0), a3 = vdupq_n_s32(0);
-                        uint8x16_t r0a = vld1q_u8(w0 + gg * 32), r0b = vld1q_u8(w0 + gg * 32 + 16);
-                        uint8x16_t r1a = vld1q_u8(w1 + gg * 32), r1b = vld1q_u8(w1 + gg * 32 + 16);
-                        uint8x16_t r2a = vld1q_u8(w2 + gg * 32), r2b = vld1q_u8(w2 + gg * 32 + 16);
-                        uint8x16_t r3a = vld1q_u8(w3 + gg * 32), r3b = vld1q_u8(w3 + gg * 32 + 16);
-                        a0 = vdotq_s32(vdotq_s32(a0, vreinterpretq_s8_u8(vandq_u8(r0a, mask)), xe0), vreinterpretq_s8_u8(vshrq_n_u8(r0a, 4)), xo0);
-                        a0 = vdotq_s32(vdotq_s32(a0, vreinterpretq_s8_u8(vandq_u8(r0b, mask)), xe1), vreinterpretq_s8_u8(vshrq_n_u8(r0b, 4)), xo1);
-                        a1 = vdotq_s32(vdotq_s32(a1, vreinterpretq_s8_u8(vandq_u8(r1a, mask)), xe0), vreinterpretq_s8_u8(vshrq_n_u8(r1a, 4)), xo0);
-                        a1 = vdotq_s32(vdotq_s32(a1, vreinterpretq_s8_u8(vandq_u8(r1b, mask)), xe1), vreinterpretq_s8_u8(vshrq_n_u8(r1b, 4)), xo1);
-                        a2 = vdotq_s32(vdotq_s32(a2, vreinterpretq_s8_u8(vandq_u8(r2a, mask)), xe0), vreinterpretq_s8_u8(vshrq_n_u8(r2a, 4)), xo0);
-                        a2 = vdotq_s32(vdotq_s32(a2, vreinterpretq_s8_u8(vandq_u8(r2b, mask)), xe1), vreinterpretq_s8_u8(vshrq_n_u8(r2b, 4)), xo1);
-                        a3 = vdotq_s32(vdotq_s32(a3, vreinterpretq_s8_u8(vandq_u8(r3a, mask)), xe0), vreinterpretq_s8_u8(vshrq_n_u8(r3a, 4)), xo0);
-                        a3 = vdotq_s32(vdotq_s32(a3, vreinterpretq_s8_u8(vandq_u8(r3b, mask)), xe1), vreinterpretq_s8_u8(vshrq_n_u8(r3b, 4)), xo1);
-                        int32x4_t d4 = vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3));
-                        float32x4_t dv = vcvtq_f32_s32(vsubq_s32(d4, vdupq_n_s32(8 * zi[gg])));
-                        float32x4_t wsv = { ws0[gg], ws1[gg], ws2[gg], ws3[gg] };
-                        acc = vfmaq_f32(acc, dv, vmulq_n_f32(wsv, si[gg]));
-                    }
-                    vst1q_f32(yi + r, acc);
-                }
-  #endif
-                for (; r < n1; r++) {
+                for (int r = n0; r < n1; r++) {
                     const uint8_t *wp = l->q + (size_t)r * row_bytes;
                     const float *ws = l->s + (size_t)r * ng;
                     float acc = l->bias ? l->bias[r] : 0.0f;

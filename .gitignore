@@ -6,6 +6,7 @@
 /tinyvoice
 blood_tinyvoice_bin
 test_kernels
+test_device_power
 *.tzf
 *.tzf.gz
 *.wav

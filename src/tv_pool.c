@@ -20,6 +20,7 @@ struct tv_pool {
     pthread_t *threads;
     uint32_t n_extra;
     uint32_t n_total;
+    volatile int power_mode; /* tinyvoice_power_mode */
 
     tinyasr_parallel_for user_fn;
     void *user_ctx;
@@ -41,9 +42,19 @@ struct tv_pool {
     volatile size_t next_idx;
 };
 
+static inline int pool_spin_iters(const tv_pool *p) {
+    int mode = __atomic_load_n(&p->power_mode, __ATOMIC_RELAXED);
+    if (mode == TV_POWER_BATTERY_SAVER) return 0;
 #if defined(__ANDROID__)
-  #define TV_POOL_SPIN_ITERS 4000
+    return (mode == TV_POWER_PERFORMANCE) ? 4000 : 1000;
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    return (mode == TV_POWER_PERFORMANCE) ? 12000 : 4000;
+#else
+    return (mode == TV_POWER_PERFORMANCE) ? 40000 : 8000;
+#endif
+}
 
+#if defined(__ANDROID__)
 static int tv_android_prime_cpus(int *out_cpus, int max_n) {
     struct { int cpu; long freq; } list[64];
     int n_cpus = 0;
@@ -63,7 +74,6 @@ static int tv_android_prime_cpus(int *out_cpus, int max_n) {
         list[n_cpus].freq = f;
         n_cpus++;
     }
-    /* Sort descending by max clock frequency (prime cores first!) */
     for (int i = 0; i < n_cpus; i++) {
         for (int j = i + 1; j < n_cpus; j++) {
             if (list[j].freq > list[i].freq) {
@@ -85,16 +95,12 @@ static void tv_android_pin_cpu(int cpu_id) {
     CPU_SET(cpu_id, &set);
     (void)sched_setaffinity(0, sizeof(set), &set);
 }
-#elif defined(__aarch64__) || defined(_M_ARM64)
-  #define TV_POOL_SPIN_ITERS 12000
-#else
-  #define TV_POOL_SPIN_ITERS 40000
 #endif
 
 static void *worker_main(void *arg) {
     tv_pool *p = (tv_pool *)arg;
 #if defined(__ANDROID__)
-    {
+    if (__atomic_load_n(&p->power_mode, __ATOMIC_RELAXED) == TV_POWER_PERFORMANCE) {
         int cpus[16];
         int nc = tv_android_prime_cpus(cpus, 16);
         int slot = __atomic_fetch_add(&p->next_cpu_slot, 1, __ATOMIC_RELAXED);
@@ -103,9 +109,9 @@ static void *worker_main(void *arg) {
 #endif
     uint64_t my_gen = 0;
     for (;;) {
-        /* Low-latency adaptive spin before sleeping (tuned for mobile big.LITTLE thermals) */
         int woke = 0;
-        for (int spin = 0; spin < TV_POOL_SPIN_ITERS; spin++) {
+        int max_spin = pool_spin_iters(p);
+        for (int spin = 0; spin < max_spin; spin++) {
             if (__atomic_load_n(&p->gen, __ATOMIC_ACQUIRE) != my_gen ||
                 __atomic_load_n(&p->shutdown, __ATOMIC_ACQUIRE)) {
                 woke = 1;
@@ -138,7 +144,6 @@ static void *worker_main(void *arg) {
 
         uint32_t d = __atomic_add_fetch(&p->done, 1, __ATOMIC_ACQ_REL);
         if (d == p->n_extra && __atomic_load_n(&p->sleeping, __ATOMIC_ACQUIRE) >= 0) {
-            /* Signal caller if it fell asleep waiting */
             if (d == p->n_extra) {
                 pthread_mutex_lock(&p->mu);
                 pthread_cond_signal(&p->cv_done);
@@ -171,6 +176,7 @@ tv_pool *tv_pool_create(uint32_t threads) {
     pthread_cond_init(&p->cv_start, NULL);
     pthread_cond_init(&p->cv_done, NULL);
     p->n_total = threads > 1 ? threads : 1;
+    p->power_mode = TV_POWER_BALANCED;
     return p;
 }
 
@@ -199,6 +205,18 @@ void tv_pool_set_callback(tv_pool *p, tinyasr_parallel_for fn, void *user, uint3
     p->n_total = fn ? (threads > 1 ? threads : 1) : 1;
 }
 
+void tv_pool_set_power_mode(tv_pool *p, int mode) {
+    if (!p) return;
+    if (mode < TV_POWER_PERFORMANCE) mode = TV_POWER_PERFORMANCE;
+    if (mode > TV_POWER_BATTERY_SAVER) mode = TV_POWER_BATTERY_SAVER;
+    __atomic_store_n(&p->power_mode, mode, __ATOMIC_RELEASE);
+}
+
+int tv_pool_get_power_mode(const tv_pool *p) {
+    if (!p) return TV_POWER_BALANCED;
+    return __atomic_load_n(&p->power_mode, __ATOMIC_RELAXED);
+}
+
 uint32_t tv_pool_threads(const tv_pool *p) {
     return p ? p->n_total : 1;
 }
@@ -206,7 +224,7 @@ uint32_t tv_pool_threads(const tv_pool *p) {
 static void start_workers_if_needed(tv_pool *p) {
     if (p->user_fn || p->n_total <= 1 || p->threads) return;
 #if defined(__ANDROID__)
-    {
+    if (__atomic_load_n(&p->power_mode, __ATOMIC_RELAXED) == TV_POWER_PERFORMANCE) {
         int cpus[16];
         if (tv_android_prime_cpus(cpus, 16) > 0) tv_android_pin_cpu(cpus[0]);
         p->next_cpu_slot = 1;
@@ -249,15 +267,14 @@ void tv_pool_run(tv_pool *p, size_t count, size_t work, tinyasr_task task, void 
         pthread_mutex_unlock(&p->mu);
     }
 
-    /* Calling thread also steals work */
     for (;;) {
         size_t i = __atomic_fetch_add(&p->next_idx, 1, __ATOMIC_RELAXED);
         if (i >= count) break;
         task(ctx, i);
     }
 
-    /* Spin briefly for workers to finish before blocking */
-    for (int spin = 0; spin < TV_POOL_SPIN_ITERS; spin++) {
+    int max_spin = pool_spin_iters(p);
+    for (int spin = 0; spin < max_spin; spin++) {
         if (__atomic_load_n(&p->done, __ATOMIC_ACQUIRE) >= p->n_extra) return;
         cpu_relax();
     }

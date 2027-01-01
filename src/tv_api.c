@@ -42,6 +42,16 @@ void tinyasr_set_parallel_for(tinyasr_models *m, tinyasr_parallel_for parallel_f
     tv_pool_set_callback(m->pool, parallel_for, user, threads);
 }
 
+void tinyvoice_set_power_mode(tinyasr_models *m, int mode) {
+    if (!m) return;
+    tv_pool_set_power_mode(m->pool, mode);
+}
+
+int tinyvoice_get_power_mode(const tinyasr_models *m) {
+    if (!m) return TV_POWER_BALANCED;
+    return tv_pool_get_power_mode(m->pool);
+}
+
 /* ---------- Live Streaming Session ---------- */
 struct tinyasr_session {
     const tinyasr_models *m;
@@ -88,6 +98,9 @@ struct tinyasr_session {
     int n_prev_tail;
     int auto_commit_enabled;
     int was_in_speech;
+    int low_cpu;
+    uint32_t max_utterance_ms;
+    size_t open_start_sample;
 };
 
 static int append_samples(float **buf, size_t *len, size_t *cap, const float *pcm, size_t n) {
@@ -106,7 +119,6 @@ static int append_samples(float **buf, size_t *len, size_t *cap, const float *pc
 tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang,
                                      double (*clock_fn)(void), uint32_t beam,
                                      int low_cpu, char *err, size_t err_len) {
-    (void)low_cpu;
     if (!m) { tv_set_err(err, err_len, "models is NULL"); return NULL; }
     int li = tv_find_lang(m, lang, err, err_len);
     if (li < 0) return NULL;
@@ -114,9 +126,12 @@ tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang,
     if (!s) { tv_set_err(err, err_len, "out of memory"); return NULL; }
     s->m = m;
     s->lang = li;
-    s->beam = beam > 0 ? beam : 4;
+    s->low_cpu = low_cpu ? 1 : 0;
+    s->beam = beam > 0 ? beam : (s->low_cpu ? 1u : 4u);
+    if (s->low_cpu && s->beam > 1u) s->beam = 1u;
     s->clock_fn = clock_fn;
     tv_vad_init(&s->vad, m->vad_on, m->vad_off);
+    if (s->low_cpu) tv_vad_set_aggressiveness(&s->vad, 2);
     s->embed_cache = (float *)tv_calloc((size_t)3 * TV_SUB_FW * TV_SUB_C3, sizeof(float));
     s->states = tv_stream_states_new(m);
     if (!s->embed_cache || !s->states) {
@@ -125,7 +140,7 @@ tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang,
         return NULL;
     }
     tv_dec_init(m, &s->dec, li);
-    tv_arena_init(&s->arena, 4u * 1024u * 1024u); /* 4 MiB reusable workspace (zero heap churn!) */
+    tv_arena_init(&s->arena, s->low_cpu ? (2u * 1024u * 1024u) : (4u * 1024u * 1024u));
     s->vad_skip_enabled = 1;
     return s;
 }
@@ -144,6 +159,16 @@ void tinyvoice_session_set_vad_skip(tinyasr_session *s, int enabled) {
 void tinyvoice_session_set_auto_commit(tinyasr_session *s, int enabled) {
     if (!s) return;
     s->auto_commit_enabled = enabled ? 1 : 0;
+}
+
+void tinyvoice_session_set_max_utterance_ms(tinyasr_session *s, uint32_t max_ms) {
+    if (!s) return;
+    s->max_utterance_ms = max_ms;
+}
+
+void tinyvoice_session_set_vad_aggressiveness(tinyasr_session *s, int level) {
+    if (!s) return;
+    tv_vad_set_aggressiveness(&s->vad, level);
 }
 
 const char *tinyasr_session_lang(const tinyasr_session *s) {
@@ -203,10 +228,11 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
     s->tail_toks = NULL;
     s->n_tail = 0;
 
+    int sil_skip_frames = s->low_cpu ? 10 : 16;
     while ((size_t)(s->chunks * step + win) <= s->nfeat) {
         size_t off = (size_t)(s->chunks * step) - s->feat0;
         /* VAD silence short-circuit (MoE/sparse compute skipping during sustained silence) */
-        if (s->vad_skip_enabled && !is_finish && !s->vad.in_speech && s->vad.sil_frames > 16) {
+        if (s->vad_skip_enabled && !is_finish && !s->vad.in_speech && s->vad.sil_frames > sil_skip_frames) {
             s->sil_chunks++;
             if (s->sil_chunks > 1) {
                 s->skipped_chunks++;
@@ -225,6 +251,7 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
         tv_token *toks = tv_decode_greedy(m, enc, te, s->lang, &s->dec, frame0, &nt);
         free(enc);
         if (nt > 0) {
+            if (s->n_open == 0) s->open_start_sample = total_samples;
             session_add_open_toks(s, toks, nt);
             got_new = 1;
         }
@@ -321,10 +348,18 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
     free(s->last_json);
     s->last_json = NULL;
 
-    /* Hands-free auto-commit on speech pause (no Stop button required!) */
+    /* Hands-free auto-commit on speech pause or max utterance duration cap */
     int auto_committed = 0;
     if (!is_finish && s->auto_commit_enabled && s->was_in_speech && !s->vad.in_speech && s->n_open > 0) {
         auto_committed = 1;
+    }
+    if (!is_finish && !auto_committed && s->max_utterance_ms > 0 && s->n_open > 0 &&
+        total_samples >= s->open_start_sample) {
+        size_t open_samples = total_samples - s->open_start_sample;
+        size_t max_samples = ((size_t)s->max_utterance_ms * TV_SAMPLE_RATE) / 1000u;
+        if (open_samples >= max_samples) {
+            auto_committed = 1;
+        }
     }
     s->was_in_speech = s->vad.in_speech;
 
