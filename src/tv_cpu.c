@@ -1,5 +1,12 @@
 #include "tv_internal.h"
-#include <unistd.h>
+#ifdef _WIN32
+  #ifndef WIN32_LEAN_AND_MEAN
+    #define WIN32_LEAN_AND_MEAN
+  #endif
+  #include <windows.h>
+#else
+  #include <unistd.h>
+#endif
 
 #if defined(__linux__) && (defined(__aarch64__) || defined(__arm__))
   #include <sys/auxv.h>
@@ -33,7 +40,13 @@ static tinyvoice_cpu_info g_cached_cpu;
 static volatile int g_cpu_init = 0;
 
 static void probe_cpu_topology(uint32_t *out_cores, uint32_t *out_big, uint32_t *out_max_khz) {
+#ifdef _WIN32
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    long online = (long)si.dwNumberOfProcessors;
+#else
     long online = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
     if (online <= 0) online = 1;
     if (online > 64) online = 64;
     uint32_t cores = (uint32_t)online;

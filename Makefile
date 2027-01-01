@@ -2,14 +2,38 @@ CC      ?= gcc
 CFLAGS  ?= -O3 -std=c11 -Wall -Wextra -Wpedantic -fPIC -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
 LDFLAGS ?= -lm -lpthread
 
-UNAME_M := $(shell uname -m)
+# Compiler target triple from --target= on CC, otherwise $(CC) -dumpmachine.
+CC_TARGET := $(shell $(CC) -dumpmachine 2>/dev/null)
+ifneq ($(filter --target=%,$(CC)),)
+  CC_TARGET := $(patsubst --target=%,%,$(lastword $(filter --target=%,$(CC))))
+endif
+
+# ARCH defaults to that target so SIMD flags match the binary being built.
+ARCH ?= $(CC_TARGET)
+
+TV_ARCH_X86_64  := $(findstring x86_64,$(ARCH))$(findstring amd64,$(ARCH))
+TV_ARCH_AARCH64 := $(findstring aarch64,$(ARCH))$(findstring arm64,$(ARCH))
+TV_OS_WINDOWS   := $(findstring mingw,$(ARCH))$(findstring mingw,$(CC_TARGET))$(findstring windows,$(ARCH))$(findstring windows,$(CC_TARGET))
+
 ifeq ($(ARCH_FLAGS),)
-  ifeq ($(UNAME_M),x86_64)
+  ifneq ($(TV_ARCH_X86_64),)
     ARCH_FLAGS := -mavx2 -mfma -mf16c
-  else ifeq ($(UNAME_M),aarch64)
+  else ifneq ($(TV_ARCH_AARCH64),)
     ARCH_FLAGS := -march=armv8-a
+  endif
+endif
+ifeq ($(DOTPROD_FLAGS),)
+  ifneq ($(TV_ARCH_AARCH64),)
     DOTPROD_FLAGS := -march=armv8.2-a+dotprod
   endif
+endif
+
+EXEEXT :=
+EXE_LDFLAGS := $(LDFLAGS)
+ifneq ($(TV_OS_WINDOWS),)
+  EXEEXT := .exe
+  LDFLAGS += -lpsapi
+  EXE_LDFLAGS := $(LDFLAGS) -static
 endif
 
 INCLUDES := -Iinclude -Isrc
@@ -20,9 +44,9 @@ OBJS     := $(SRCS:.c=.o)
 
 LIB_A    := libtinyvoice.a
 LIB_SO   := libtinyvoice.so
-CLI      := tinyvoice
-TEST_BIN := test_kernels
-TEST_DEV := test_device_power
+CLI      := tinyvoice$(EXEEXT)
+TEST_BIN := test_kernels$(EXEEXT)
+TEST_DEV := test_device_power$(EXEEXT)
 
 .PHONY: all clean test
 
@@ -41,17 +65,17 @@ $(LIB_SO): $(OBJS)
 	$(CC) -shared -o $@ $(OBJS) $(LDFLAGS)
 
 $(CLI): cli/tinyvoice_cli.c $(LIB_A)
-	$(CC) $(CFLAGS) $(ARCH_FLAGS) $(INCLUDES) cli/tinyvoice_cli.c $(LIB_A) $(LDFLAGS) -o $@
+	$(CC) $(CFLAGS) $(ARCH_FLAGS) $(INCLUDES) cli/tinyvoice_cli.c $(LIB_A) $(EXE_LDFLAGS) -o $@
 
 $(TEST_BIN): tests/test_kernels.c $(LIB_A)
-	$(CC) $(CFLAGS) $(ARCH_FLAGS) $(INCLUDES) tests/test_kernels.c $(LIB_A) $(LDFLAGS) -o $@
+	$(CC) $(CFLAGS) $(ARCH_FLAGS) $(INCLUDES) tests/test_kernels.c $(LIB_A) $(EXE_LDFLAGS) -o $@
 
 $(TEST_DEV): tests/test_device_power.c $(LIB_A)
-	$(CC) $(CFLAGS) $(ARCH_FLAGS) $(INCLUDES) tests/test_device_power.c $(LIB_A) $(LDFLAGS) -o $@
+	$(CC) $(CFLAGS) $(ARCH_FLAGS) $(INCLUDES) tests/test_device_power.c $(LIB_A) $(EXE_LDFLAGS) -o $@
 
 test: $(TEST_BIN) $(TEST_DEV)
 	./$(TEST_BIN)
 	./$(TEST_DEV)
 
 clean:
-	rm -f $(OBJS) $(LIB_A) $(LIB_SO) $(CLI) $(TEST_BIN) $(TEST_DEV)
+	rm -f $(OBJS) $(LIB_A) $(LIB_SO) tinyvoice tinyvoice.exe test_kernels test_kernels.exe test_device_power test_device_power.exe

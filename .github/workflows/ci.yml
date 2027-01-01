@@ -1,0 +1,73 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: Test
+        run: make test
+      - name: Backend
+        run: ./tinyvoice --help | head -n 2
+
+  aarch64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install aarch64 cross compiler
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+      - name: Cross-build
+        run: make CC=aarch64-linux-gnu-gcc -j"$(nproc)"
+      - name: Verify target
+        run: |
+          aarch64-linux-gnu-gcc -dumpmachine
+          file tinyvoice libtinyvoice.a libtinyvoice.so
+          file tinyvoice | grep -q aarch64
+
+  armv7:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install armv7 cross compiler
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-linux-gnueabihf
+      - name: Cross-build
+        run: make CC=arm-linux-gnueabihf-gcc -j"$(nproc)"
+      - name: Verify target
+        run: |
+          arm-linux-gnueabihf-gcc -dumpmachine
+          file tinyvoice libtinyvoice.a libtinyvoice.so
+          file tinyvoice | grep -q ARM
+
+  mingw:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW-w64 and Wine
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 wine wine64
+      - name: Cross-build library and CLI
+        run: make CC=x86_64-w64-mingw32-gcc -j"$(nproc)"
+      - name: Cross-build tests
+        run: make CC=x86_64-w64-mingw32-gcc test_kernels.exe test_device_power.exe
+      - name: Verify PE binaries
+        run: |
+          x86_64-w64-mingw32-gcc -dumpmachine
+          file tinyvoice.exe libtinyvoice.a libtinyvoice.so test_kernels.exe test_device_power.exe
+          file tinyvoice.exe | grep -q PE32+
+      - name: Run under Wine
+        run: |
+          if command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1; then
+            wine_bin=$(command -v wine64 || command -v wine)
+            export WINEDEBUG=-all
+            "$wine_bin" ./tinyvoice.exe --help
+            "$wine_bin" ./test_kernels.exe
+            "$wine_bin" ./test_device_power.exe
+          else
+            echo "wine is not available"
+            exit 1
+          fi
