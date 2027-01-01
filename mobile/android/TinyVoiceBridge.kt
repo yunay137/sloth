@@ -31,6 +31,7 @@ class TinyVoiceTranscriber(
 ) {
     private var modelHandle: Long = 0L
     @Volatile private var recording = false
+    private var captureThread: Thread? = null
 
     companion object {
         init { System.loadLibrary("tinyvoice") }
@@ -63,7 +64,7 @@ class TinyVoiceTranscriber(
             }
         }
         recording = true
-        thread(start = true, priority = Thread.MAX_PRIORITY, name = "TinyVoiceASR") {
+        captureThread = thread(start = true, priority = Thread.MAX_PRIORITY, name = "TinyVoiceASR") {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             runCaptureLoop()
         }
@@ -72,14 +73,28 @@ class TinyVoiceTranscriber(
 
     fun stop() {
         recording = false
+        joinCaptureThread()
     }
 
     fun release() {
         recording = false
+        joinCaptureThread()
         if (modelHandle != 0L) {
             nativeFree(modelHandle)
             modelHandle = 0L
         }
+    }
+
+    private fun joinCaptureThread() {
+        val worker = captureThread ?: return
+        if (worker !== Thread.currentThread()) {
+            try {
+                worker.join()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        if (captureThread === worker) captureThread = null
     }
 
     @SuppressLint("MissingPermission")

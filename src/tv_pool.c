@@ -166,6 +166,7 @@ static void stop_workers(tv_pool *p) {
 
 tv_pool *tv_pool_create(uint32_t threads) {
     tv_pool *p = (tv_pool *)tv_calloc(1, sizeof(*p));
+    if (!p) return NULL;
     pthread_mutex_init(&p->mu, NULL);
     pthread_cond_init(&p->cv_start, NULL);
     pthread_cond_init(&p->cv_done, NULL);
@@ -213,6 +214,11 @@ static void start_workers_if_needed(tv_pool *p) {
 #endif
     p->n_extra = p->n_total - 1;
     p->threads = (pthread_t *)tv_malloc(p->n_extra * sizeof(pthread_t));
+    if (!p->threads) {
+        p->n_extra = 0;
+        p->n_total = 1;
+        return;
+    }
     for (uint32_t i = 0; i < p->n_extra; i++) {
         pthread_create(&p->threads[i], NULL, worker_main, p);
     }

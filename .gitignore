@@ -3,7 +3,7 @@
 *.so
 *.dylib
 *.dll
-tinyvoice
+/tinyvoice
 blood_tinyvoice_bin
 test_kernels
 *.tzf

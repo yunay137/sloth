@@ -13,7 +13,8 @@ endif
 
 INCLUDES := -Iinclude -Isrc
 SRCS     := src/tv_pool.c src/tv_kernels.c src/tv_fbank.c src/tv_vad.c \
-            src/tv_tzf.c src/tv_zipformer.c src/tv_decoder.c src/tv_api.c
+            src/tv_tzf.c src/tv_zipformer.c src/tv_decoder.c src/tv_api.c \
+            src/tv_wav.c
 OBJS     := $(SRCS:.c=.o)
 
 LIB_A    := libtinyvoice.a
