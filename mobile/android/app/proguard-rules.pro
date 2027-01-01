@@ -1,0 +1,2 @@
+-keep class dev.tinyvoice.** { *; }
+-keep class app.sloth.** { *; }

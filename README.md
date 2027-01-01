@@ -69,12 +69,60 @@ Hindi/Marathi also expose dual-script codes: `hi` / `mr` may keep English words 
 
 ## Smartphone Integration
 
-### Android (ARM64 `dotprod` + JNI + `AudioRecord`)
+### Android dictation app
+
+The host app lives in `mobile/android/`. It is **not** an IME. A floating sloth bubble appears above the system keyboard when an editable field is focused.
+
+```bash
+export ANDROID_HOME=$HOME/Android/Sdk
+./mobile/android/setup_android_kit.sh
+cd mobile/android && ./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+**minSdk 26** covers notification channels and `TYPE_ACCESSIBILITY_OVERLAY` (API 22+) while still reaching older low-end phones. The APK ships `armeabi-v7a`, `arm64-v8a`, and `x86_64`. Models are imported, not bundled.
+
+#### Setup
+1. Open Sloth and allow the microphone.
+2. Tap **Turn on the bubble** and enable the Sloth accessibility service.
+3. Tap **Download English** or **Download Hindi**. The app fetches the official Apache-2.0 TinyASR pack, unpacks it, and validates it.
+4. Or import a `.tzf` / `.tzf.gz` file yourself.
+5. Pick the session language.
+
+#### Permissions
+- `RECORD_AUDIO` for dictation
+- Accessibility service for focus, keyboard visibility, overlay, and text insertion
+- Foreground microphone service while a session is running
+- No `SYSTEM_ALERT_WINDOW`: the bubble uses `TYPE_ACCESSIBILITY_OVERLAY`
+
+#### How to test
+- **Host box:** tap Dictate, speak, tap Stop. Partial text should replace in place.
+- **Bubble:** open any app, focus a text field so the keyboard is up. Tap the bubble to dictate into that field. Drag to move. Hold to hide. Re-enable from settings.
+- **Creature:** while dictating, a builder sprite sits near the cursor and follows the sprite manifest in `assets/sprites/creature.json`.
+- **Widget:** add the Sloth widget, tap Dictate, Stop. Text is handed to notes (see below).
+- **Packs:** download English or Hindi, import a file, tap the pack list to cycle selection, remove a pack.
+
+Official download URLs:
+- English: `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-es-it-pt.tzf.gz` (also speaks Spanish, Italian, Portuguese)
+- Hindi: `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/hi-mr-ur.tzf.gz` (also speaks Marathi and Urdu)
+- Other Indic packs on the same repo: `bn.tzf.gz`, `gu-bn-pa-si-or-as.tzf.gz`, `ta-te-kn-ml.tzf.gz`
+
+#### Insertion and limits
+Text is written with `ACTION_SET_TEXT`, falling back to paste. Existing text and cursor position are preserved. Password fields are skipped. Some apps block accessibility or ignore `SET_TEXT`. Keyboard detection uses accessibility window type `TYPE_INPUT_METHOD`. WebViews and custom editors may not expose a cursor, so the creature falls back to field bounds.
+
+Live partials replace the previous partial span. Committed text is appended once. A placeholder `Punctuator` adds light casing and a terminal stop until the engine punctuation module lands.
+
+#### Notes handoff
+Android has no universal notes app. On API 34+ the widget tries `ACTION_CREATE_NOTE`. Otherwise it shares to a notes package chosen once in the host app, or opens the share sheet.
+
+#### Play policy
+The accessibility service is used only to find the focused field, place the bubble, and insert dictated text. It is not an accessibility tool for disabled users by default, which is a Play review risk and must be declared accurately.
+
+### Android engine bridge (ARM64 `dotprod` + JNI + `AudioRecord`)
 ```bash
 export ANDROID_NDK_HOME=/path/to/android-ndk
 ./mobile/android/build_android.sh
 ```
-Drop `mobile/android/TinyVoiceBridge.kt` into your app or `InputMethodService` to stream mic audio directly into text input. Use `bigCores = 2` (or prime-core count) for best phone latency/battery.
 
 ### iOS (ARM64 `dotprod` + Swift + `AVAudioEngine`)
 ```bash

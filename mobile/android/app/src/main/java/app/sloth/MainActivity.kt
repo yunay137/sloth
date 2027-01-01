@@ -1,0 +1,275 @@
+package app.sloth
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import app.sloth.a11y.SlothAccessibilityService
+import app.sloth.dictation.DictationController
+import app.sloth.dictation.FieldComposer
+import app.sloth.dictation.FieldSnapshot
+import app.sloth.notes.NoteSink
+import app.sloth.packs.LanguagePackStore
+import app.sloth.packs.OfficialPack
+import app.sloth.packs.OfficialPacks
+import app.sloth.packs.PackDownloader
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.materialswitch.MaterialSwitch
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var prefs: SlothPrefs
+    private lateinit var store: LanguagePackStore
+    private lateinit var status: TextView
+    private lateinit var packList: TextView
+    private lateinit var langSpinner: Spinner
+    private lateinit var testBox: EditText
+    private lateinit var dictate: MaterialButton
+    private var testController: DictationController? = null
+    private var testSnapshot: FieldSnapshot? = null
+
+    private val pickPack =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri == null) return@registerForActivityResult
+            store.importFromUri(uri, uri.lastPathSegment).fold(
+                onSuccess = {
+                    toast("Added ${it.name}")
+                    refreshPacks()
+                    refreshStatus()
+                },
+                onFailure = { toast(it.message ?: "Could not add that pack") }
+            )
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        prefs = SlothPrefs(this)
+        store = LanguagePackStore(this)
+        status = findViewById(R.id.status)
+        packList = findViewById(R.id.pack_list)
+        langSpinner = findViewById(R.id.lang_spinner)
+        testBox = findViewById(R.id.test_box)
+        dictate = findViewById(R.id.btn_dictate)
+
+        dictate.setOnClickListener { toggleDictation() }
+        findViewById<MaterialButton>(R.id.btn_mic).setOnClickListener { requestMic() }
+        findViewById<MaterialButton>(R.id.btn_a11y).setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        findViewById<MaterialButton>(R.id.btn_download_en).setOnClickListener {
+            downloadPack(OfficialPacks.ENGLISH)
+        }
+        findViewById<MaterialButton>(R.id.btn_download_hi).setOnClickListener {
+            downloadPack(OfficialPacks.HINDI)
+        }
+        findViewById<MaterialButton>(R.id.btn_import).setOnClickListener {
+            pickPack.launch(arrayOf("application/octet-stream", "application/gzip", "*/*"))
+        }
+        findViewById<MaterialButton>(R.id.btn_delete_pack).setOnClickListener {
+            store.selected()?.let {
+                store.delete(it.id)
+                refreshPacks()
+            }
+        }
+        findViewById<MaterialSwitch>(R.id.toggle_overlay).apply {
+            isChecked = prefs.overlayEnabled
+            setOnCheckedChangeListener { _, checked -> prefs.overlayEnabled = checked }
+        }
+        findViewById<MaterialSwitch>(R.id.toggle_creature).apply {
+            isChecked = prefs.creatureEnabled
+            setOnCheckedChangeListener { _, checked -> prefs.creatureEnabled = checked }
+        }
+        findViewById<MaterialButton>(R.id.btn_notes).setOnClickListener { pickNotesApp() }
+
+        refreshStatus()
+        refreshPacks()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshStatus()
+    }
+
+    private fun requestMic() {
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS),
+            1
+        )
+    }
+
+    private fun refreshStatus() {
+        if (testController?.isRunning == true) {
+            status.text = getString(R.string.listening)
+            dictate.text = getString(R.string.stop)
+            return
+        }
+        dictate.text = getString(R.string.dictate)
+        val mic =
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        val a11y = SlothAccessibilityService.instance != null || isA11yEnabled()
+        val pack = store.selected() != null
+        status.text =
+            when {
+                !mic -> getString(R.string.need_mic)
+                !pack -> getString(R.string.need_pack)
+                !a11y -> "Ready here. Turn on the bubble for other apps."
+                else -> getString(R.string.ready)
+            }
+    }
+
+    private fun isA11yEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        return enabled?.contains(packageName) == true
+    }
+
+    private fun refreshPacks() {
+        val packs = store.list()
+        packList.text =
+            if (packs.isEmpty()) {
+                getString(R.string.no_packs)
+            } else {
+                packs.joinToString("\n") { p ->
+                    val mark = if (p.id == store.selected()?.id) "Selected" else "Tap to use"
+                    "$mark: ${p.name}"
+                }
+            }
+        packList.setOnClickListener {
+            val current = store.selected() ?: return@setOnClickListener
+            if (packs.isEmpty()) return@setOnClickListener
+            val ids = packs.map { it.id }
+            val next = ids[(ids.indexOf(current.id) + 1) % ids.size]
+            store.select(next)
+            refreshPacks()
+        }
+        val selected = store.selected()
+        val langs = selected?.languages ?: listOf("en")
+        langSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, langs)
+        langSpinner.setSelection(langs.indexOf(prefs.sessionLang).coerceAtLeast(0))
+        langSpinner.setOnItemSelectedListener(
+            object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    parent: android.widget.AdapterView<*>?,
+                    view: android.view.View?,
+                    position: Int,
+                    id: Long
+                ) {
+                    prefs.sessionLang = langs[position]
+                }
+
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            }
+        )
+    }
+
+    private fun toggleDictation() {
+        if (testController?.isRunning == true) {
+            status.text = getString(R.string.processing)
+            testController?.stop()
+            testController?.release()
+            testController = null
+            status.text = getString(R.string.done)
+            dictate.text = getString(R.string.dictate)
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestMic()
+            return
+        }
+        val text = testBox.text?.toString().orEmpty()
+        val start = testBox.selectionStart.coerceAtLeast(0)
+        val end = testBox.selectionEnd.coerceAtLeast(0)
+        testSnapshot = FieldSnapshot(text.substring(0, minOf(start, end)), text.substring(maxOf(start, end)))
+        val controller =
+            DictationController(
+                context = this,
+                onVisibleText = { dictated, _ -> applyDictation(dictated) },
+                onError = { toast(it) },
+                onStopped = { dictated -> applyDictation(dictated) }
+            )
+        testController = controller
+        if (controller.start()) {
+            status.text = getString(R.string.listening)
+            dictate.text = getString(R.string.stop)
+        } else {
+            testController = null
+            toast(getString(R.string.need_pack))
+        }
+    }
+
+    private fun applyDictation(dictated: String) {
+        val snap = testSnapshot ?: return
+        val rendered = FieldComposer.render(snap, dictated)
+        testBox.setText(rendered.text)
+        testBox.setSelection(rendered.cursor.coerceIn(0, rendered.text.length))
+    }
+
+    private fun downloadPack(pack: OfficialPack) {
+        status.text = getString(R.string.downloading, pack.title, 0)
+        Thread {
+            val result =
+                runCatching {
+                    val file =
+                        PackDownloader(this).download(pack) { pct ->
+                            runOnUiThread {
+                                status.text = getString(R.string.downloading, pack.title, pct)
+                            }
+                        }
+                    store.importFromFile(file, pack.fileName).getOrThrow().also {
+                        file.delete()
+                    }
+                }
+            runOnUiThread {
+                result.fold(
+                    onSuccess = {
+                        prefs.sessionLang = pack.defaultLang
+                        toast("${pack.title} is ready")
+                        refreshPacks()
+                        refreshStatus()
+                    },
+                    onFailure = {
+                        toast(it.message ?: "Download failed")
+                        refreshStatus()
+                    }
+                )
+            }
+        }.start()
+    }
+
+    private fun pickNotesApp() {
+        val candidates = NoteSink.notesCandidates(this)
+        if (candidates.isEmpty()) {
+            toast("No notes apps found")
+            return
+        }
+        val labels = candidates.map { it.second }.toTypedArray()
+        android.app.AlertDialog
+            .Builder(this)
+            .setTitle(R.string.choose_notes)
+            .setItems(labels) { _, which ->
+                prefs.notesPackage = candidates[which].first
+                toast(candidates[which].second)
+            }.show()
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+
+    override fun onDestroy() {
+        testController?.release()
+        super.onDestroy()
+    }
+}

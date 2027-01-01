@@ -25,6 +25,7 @@ class TinyVoiceTranscriber(
     private val beam: Int = 4,
     private val vadSkip: Boolean = true,
     private val autoCommit: Boolean = true,
+    private val lowCpu: Boolean = false,
     private val onError: ((String) -> Unit)? = null,
     private val onLatency: ((hopMs: Double) -> Unit)? = null,
     private val onTextUpdate: (text: String, isFinal: Boolean) -> Unit
@@ -42,7 +43,7 @@ class TinyVoiceTranscriber(
     external fun nativeBackendName(): String
     external fun nativeLoad(modelPath: String, threads: Int): Long
     external fun nativeFree(handle: Long)
-    external fun nativeSessionNew(handle: Long, lang: String, beam: Int): Long
+    external fun nativeSessionNew(handle: Long, lang: String, beam: Int, lowCpu: Boolean): Long
     external fun nativeSessionSetInstant(session: Long, hopMs: Int)
     external fun nativeSessionSetVadSkip(session: Long, enabled: Boolean)
     external fun nativeSessionSetAutoCommit(session: Long, enabled: Boolean)
@@ -99,7 +100,8 @@ class TinyVoiceTranscriber(
 
     @SuppressLint("MissingPermission")
     private fun runCaptureLoop() {
-        val chunkSamples = (SAMPLE_RATE * instantHopMs.coerceIn(40, 320)) / 1000
+        val hopMs = if (lowCpu || instantHopMs <= 0) 320 else instantHopMs.coerceIn(40, 320)
+        val chunkSamples = (SAMPLE_RATE * hopMs) / 1000
         val chunkBytes = chunkSamples * 2
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
@@ -121,14 +123,14 @@ class TinyVoiceTranscriber(
             return
         }
 
-        val session = nativeSessionNew(modelHandle, lang, beam.coerceAtLeast(1))
+        val session = nativeSessionNew(modelHandle, lang, beam.coerceAtLeast(1), lowCpu)
         if (session == 0L) {
             recorder.release()
             onError?.invoke("Failed to create TinyVoice session for lang=$lang")
             recording = false
             return
         }
-        nativeSessionSetInstant(session, instantHopMs.coerceAtLeast(0))
+        nativeSessionSetInstant(session, if (lowCpu) 0 else instantHopMs.coerceAtLeast(0))
         nativeSessionSetVadSkip(session, vadSkip)
         nativeSessionSetAutoCommit(session, autoCommit)
 

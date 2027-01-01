@@ -1,0 +1,10 @@
+{
+  "sheet": "creature_sheet",
+  "frameWidth": 16,
+  "frameHeight": 16,
+  "star": "star_bright",
+  "clips": {
+    "idle": { "frames": [0], "frameMs": 120 },
+    "build": { "frames": [1, 2, 3, 4], "frameMs": 90 }
+  }
+}

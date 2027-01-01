@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #if defined(__aarch64__) || defined(_M_ARM64)
   #include <arm_neon.h>
@@ -62,18 +63,46 @@ Java_dev_tinyvoice_TinyVoiceTranscriber_nativeFree(JNIEnv *env, jobject thiz, jl
 }
 
 JNIEXPORT jlong JNICALL
-Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionNew(JNIEnv *env, jobject thiz, jlong handle, jstring lang, jint beam) {
+Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionNew(JNIEnv *env, jobject thiz, jlong handle, jstring lang, jint beam, jboolean low_cpu) {
     (void)thiz;
     if (!handle || !lang) return 0;
     const char *l = (*env)->GetStringUTFChars(env, lang, NULL);
     char err[256] = {0};
-    tinyasr_session *s = tinyasr_session_new((tinyasr_models *)(intptr_t)handle, l, NULL, (uint32_t)beam, 0, err, sizeof(err));
+    tinyasr_session *s = tinyasr_session_new((tinyasr_models *)(intptr_t)handle, l, NULL, (uint32_t)beam, low_cpu ? 1 : 0, err, sizeof(err));
     if (s) {
-        tinyvoice_session_set_instant(s, 80u);
+        tinyvoice_session_set_instant(s, low_cpu ? 0u : 80u);
         tinyvoice_session_set_vad_skip(s, 1);
     }
     (*env)->ReleaseStringUTFChars(env, lang, l);
     return (jlong)(intptr_t)s;
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_tinyvoice_TinyVoiceEngine_nativeLoad(JNIEnv *env, jobject thiz, jstring model_path, jint threads) {
+    return Java_dev_tinyvoice_TinyVoiceTranscriber_nativeLoad(env, thiz, model_path, threads);
+}
+
+JNIEXPORT void JNICALL
+Java_dev_tinyvoice_TinyVoiceEngine_nativeFree(JNIEnv *env, jobject thiz, jlong handle) {
+    Java_dev_tinyvoice_TinyVoiceTranscriber_nativeFree(env, thiz, handle);
+}
+
+JNIEXPORT jstring JNICALL
+Java_dev_tinyvoice_TinyVoiceEngine_nativeBackendName(JNIEnv *env, jobject thiz) {
+    return Java_dev_tinyvoice_TinyVoiceTranscriber_nativeBackendName(env, thiz);
+}
+
+JNIEXPORT jint JNICALL
+Java_dev_tinyvoice_TinyVoiceEngine_nativeLangCount(JNIEnv *env, jobject thiz, jlong handle) {
+    (void)env; (void)thiz;
+    return (jint)tinyasr_lang_count((tinyasr_models *)(intptr_t)handle);
+}
+
+JNIEXPORT jstring JNICALL
+Java_dev_tinyvoice_TinyVoiceEngine_nativeLang(JNIEnv *env, jobject thiz, jlong handle, jint index) {
+    (void)thiz;
+    const char *lang = tinyasr_lang((tinyasr_models *)(intptr_t)handle, (uint32_t)index);
+    return lang ? (*env)->NewStringUTF(env, lang) : NULL;
 }
 
 JNIEXPORT void JNICALL
