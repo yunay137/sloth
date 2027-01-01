@@ -17,6 +17,7 @@ add_library(tinyvoice SHARED
     ../../src/tv_zipformer.c
     ../../src/tv_decoder.c
     ../../src/tv_api.c
+    ../../src/tv_wav.c
     tv_jni.c
 )
 target_include_directories(tinyvoice PUBLIC ../../include PRIVATE ../../src)

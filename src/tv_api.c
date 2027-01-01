@@ -90,16 +90,17 @@ struct tinyasr_session {
     int was_in_speech;
 };
 
-static void append_samples(float **buf, size_t *len, size_t *cap, const float *pcm, size_t n) {
-    if (n == 0) return;
+static int append_samples(float **buf, size_t *len, size_t *cap, const float *pcm, size_t n) {
+    if (n == 0) return 1;
     if (*len + n > *cap) {
         size_t nc = *cap ? *cap * 2 : 16384;
         while (nc < *len + n) nc *= 2;
-        *buf = (float *)realloc(*buf, nc * sizeof(float));
+        if (!tv_realloc((void **)buf, nc * sizeof(float))) return 0;
         *cap = nc;
     }
     memcpy(*buf + *len, pcm, n * sizeof(float));
     *len += n;
+    return 1;
 }
 
 tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang,
@@ -110,6 +111,7 @@ tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang,
     int li = tv_find_lang(m, lang, err, err_len);
     if (li < 0) return NULL;
     tinyasr_session *s = (tinyasr_session *)tv_calloc(1, sizeof(*s));
+    if (!s) { tv_set_err(err, err_len, "out of memory"); return NULL; }
     s->m = m;
     s->lang = li;
     s->beam = beam > 0 ? beam : 4;
@@ -117,6 +119,11 @@ tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang,
     tv_vad_init(&s->vad, m->vad_on, m->vad_off);
     s->embed_cache = (float *)tv_calloc((size_t)3 * TV_SUB_FW * TV_SUB_C3, sizeof(float));
     s->states = tv_stream_states_new(m);
+    if (!s->embed_cache || !s->states) {
+        tinyasr_session_free(s);
+        tv_set_err(err, err_len, "out of memory");
+        return NULL;
+    }
     tv_dec_init(m, &s->dec, li);
     tv_arena_init(&s->arena, 4u * 1024u * 1024u); /* 4 MiB reusable workspace (zero heap churn!) */
     s->vad_skip_enabled = 1;
@@ -155,7 +162,7 @@ static void session_add_open_toks(tinyasr_session *s, const tv_token *toks, int 
     if (s->n_open + n > s->cap_open) {
         int nc = s->cap_open ? s->cap_open * 2 : 64;
         while (nc < s->n_open + n) nc *= 2;
-        s->open_toks = (tv_token *)realloc(s->open_toks, (size_t)nc * sizeof(tv_token));
+        if (!tv_realloc((void **)&s->open_toks, (size_t)nc * sizeof(tv_token))) return;
         s->cap_open = nc;
     }
     memcpy(s->open_toks + s->n_open, toks, (size_t)n * sizeof(tv_token));
@@ -165,7 +172,9 @@ static void session_add_open_toks(tinyasr_session *s, const tv_token *toks, int 
 static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, int is_finish) {
     const tinyasr_models *m = s->m;
     if (pcm && n > 0) {
-        append_samples(&s->audio, &s->audio_len, &s->audio_cap, pcm, n);
+        if (!append_samples(&s->audio, &s->audio_len, &s->audio_cap, pcm, n)) {
+            return s->last_json ? s->last_json : "[]";
+        }
         tv_vad_process(&s->vad, pcm, n);
     }
     size_t total_samples = s->audio0 + s->audio_len;
@@ -175,7 +184,9 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
         if (s->feat_frames + nf > s->feat_cap) {
             size_t nc = s->feat_cap ? s->feat_cap * 2 : 512;
             while (nc < s->feat_frames + nf) nc *= 2;
-            s->feats = (float *)realloc(s->feats, nc * TV_FBANK_BINS * sizeof(float));
+            if (!tv_realloc((void **)&s->feats, nc * TV_FBANK_BINS * sizeof(float))) {
+                return s->last_json ? s->last_json : "[]";
+            }
             s->feat_cap = nc;
         }
         tv_fbank_frames(&m->fb, s->audio, s->audio_len, s->audio0, s->nfeat, ready,
@@ -267,9 +278,10 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
                     s->tail_toks = toks;
                     s->n_tail = nt;
                     got_tail = 1;
-                    s->prev_tail_toks = (tv_token *)realloc(s->prev_tail_toks, (size_t)nt * sizeof(tv_token));
-                    memcpy(s->prev_tail_toks, toks, (size_t)nt * sizeof(tv_token));
-                    s->n_prev_tail = nt;
+                    if (tv_realloc((void **)&s->prev_tail_toks, (size_t)nt * sizeof(tv_token))) {
+                        memcpy(s->prev_tail_toks, toks, (size_t)nt * sizeof(tv_token));
+                        s->n_prev_tail = nt;
+                    }
                 } else {
                     free(toks);
                     if (nt == 0) s->n_prev_tail = 0;
@@ -323,6 +335,12 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
         tv_words_free(ws, nw);
         size_t sz = strlen(wjson) + 64;
         s->last_json = (char *)tv_malloc(sz);
+        if (!s->last_json || !wjson) {
+            free(wjson);
+            s->n_open = 0;
+            s->n_prev_tail = 0;
+            return "[]";
+        }
         snprintf(s->last_json, sz, "[{\"type\":\"commit\",\"words\":%s}]", wjson);
         free(wjson);
         s->n_open = 0;
@@ -408,6 +426,7 @@ tinyasr_file *tinyasr_file_new(const tinyasr_models *m, const char *lang,
     int li = tv_find_lang(m, lang, err, err_len);
     if (li < 0) return NULL;
     tinyasr_file *f = (tinyasr_file *)tv_calloc(1, sizeof(*f));
+    if (!f) { tv_set_err(err, err_len, "out of memory"); return NULL; }
     f->m = m;
     f->lang = li;
     f->beam = beam > 0 ? beam : 4;
@@ -421,7 +440,7 @@ void tinyasr_file_set_context(tinyasr_file *f, const char *title,
 
 void tinyasr_file_push(tinyasr_file *f, const float *pcm, size_t n) {
     if (!f || !pcm || n == 0 || f->finished) return;
-    append_samples(&f->pcm, &f->len, &f->cap, pcm, n);
+    (void)append_samples(&f->pcm, &f->len, &f->cap, pcm, n);
 }
 
 void tinyasr_file_finish(tinyasr_file *f) {
@@ -452,6 +471,7 @@ const char *tinyasr_file_next(tinyasr_file *f) {
         return NULL;
     }
     float *feats = (float *)tv_malloc(nf * TV_FBANK_BINS * sizeof(float));
+    if (!feats) return NULL;
     tv_fbank_frames(&m->fb, f->pcm + f->cursor, take, 0, 0, nf, feats, m->pool);
     int te = 0;
     float *enc = tv_encode_full(m, feats, (int)nf, f->lang, &te);

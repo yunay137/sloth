@@ -52,8 +52,9 @@ void tv_dec_free(tv_decoding *d) {
 
 static void dec_advance(const tinyasr_models *m, tv_decoding *d, uint32_t id) {
     if (d->ctx_len >= d->ctx_cap) {
-        d->ctx_cap *= 2;
-        d->ctx = (uint32_t *)realloc(d->ctx, (size_t)d->ctx_cap * sizeof(uint32_t));
+        int nc = d->ctx_cap * 2;
+        if (!tv_realloc((void **)&d->ctx, (size_t)nc * sizeof(uint32_t))) return;
+        d->ctx_cap = nc;
     }
     d->ctx[d->ctx_len++] = id;
     dec_compute_out(m, d);
@@ -83,15 +84,20 @@ tv_token *tv_decode_greedy(const tinyasr_models *m, const float *enc, int te, in
     int vn = m->joiner.out_len[lang];
 
     float *ep = (float *)tv_malloc((size_t)te * jd * sizeof(float));
-    tv_linear_apply(&m->joiner.enc, enc, te, ep, m->pool);
-
     float h_stk[1024];
     float logit_stk[2048];
     float *h = (jd <= 1024) ? h_stk : (float *)tv_malloc((size_t)jd * sizeof(float));
     float *logit = (vn <= 2048) ? logit_stk : (float *)tv_malloc((size_t)vn * sizeof(float));
-
     int cap = 64, n = 0;
     tv_token *toks = (tv_token *)tv_malloc((size_t)cap * sizeof(tv_token));
+    if (!ep || !h || !logit || !toks) {
+        free(ep);
+        if (h != h_stk) free(h);
+        if (logit != logit_stk) free(logit);
+        free(toks);
+        return NULL;
+    }
+    tv_linear_apply(&m->joiner.enc, enc, te, ep, m->pool);
 
     for (int i = 0; i < te; i++) {
         const float *e = ep + (size_t)i * jd;
@@ -108,8 +114,9 @@ tv_token *tv_decode_greedy(const tinyasr_models *m, const float *enc, int te, in
             if (id == 0) break;
             float lse = tv_log_sum_exp(logit, (size_t)vn, mx);
             if (n >= cap) {
-                cap *= 2;
-                toks = (tv_token *)realloc(toks, (size_t)cap * sizeof(tv_token));
+                int nc = cap * 2;
+                if (!tv_realloc((void **)&toks, (size_t)nc * sizeof(tv_token))) break;
+                cap = nc;
             }
             toks[n].id = id;
             toks[n].frame = frame0 + (uint32_t)i;
@@ -167,19 +174,23 @@ tv_token *tv_decode_beam(const tinyasr_models *m, const float *enc, int te, int 
     int vn = m->joiner.out_len[lang];
 
     float *ep = (float *)tv_malloc((size_t)te * jd * sizeof(float));
-    tv_linear_apply(&m->joiner.enc, enc, te, ep, m->pool);
-
     tv_hyp *hyps = (tv_hyp *)tv_calloc((size_t)beam, sizeof(tv_hyp));
     tv_hyp *next = (tv_hyp *)tv_calloc((size_t)beam, sizeof(tv_hyp));
+    float *hrows = (float *)tv_malloc((size_t)beam * jd * sizeof(float));
+    float *logits = (float *)tv_malloc((size_t)beam * vn * sizeof(float));
+    tv_token *hyp_toks = (tv_token *)tv_malloc(64 * sizeof(tv_token));
+    if (!ep || !hyps || !next || !hrows || !logits || !hyp_toks) {
+        free(ep); free(hyps); free(next); free(hrows); free(logits); free(hyp_toks);
+        return NULL;
+    }
+    tv_linear_apply(&m->joiner.enc, enc, te, ep, m->pool);
+
     int nh = 1;
     hyps[0].cap_toks = 64;
-    hyps[0].toks = (tv_token *)tv_malloc(64 * sizeof(tv_token));
+    hyps[0].toks = hyp_toks;
     hyps[0].n_toks = 0;
     hyps[0].logp = 0.0f;
     tv_dec_init(m, &hyps[0].dec, lang);
-
-    float *hrows = (float *)tv_malloc((size_t)beam * jd * sizeof(float));
-    float *logits = (float *)tv_malloc((size_t)beam * vn * sizeof(float));
 
     typedef struct { float score; int hi; int k; float lp; } cand_t;
     cand_t cand[20];
@@ -225,6 +236,7 @@ tv_token *tv_decode_beam(const tinyasr_models *m, const float *enc, int te, int 
             tmp.n_toks = src->n_toks + (id != 0 ? 1 : 0);
             tmp.cap_toks = tmp.n_toks > src->cap_toks ? src->cap_toks * 2 : src->cap_toks;
             tmp.toks = (tv_token *)tv_malloc((size_t)tmp.cap_toks * sizeof(tv_token));
+            if (!tmp.toks) continue;
             if (src->n_toks > 0) memcpy(tmp.toks, src->toks, (size_t)src->n_toks * sizeof(tv_token));
             if (id != 0) {
                 tmp.toks[src->n_toks].id = id;
@@ -279,7 +291,7 @@ static void str_append(char **buf, size_t *len, size_t *cap, const char *s, size
     if (*len + slen + 1 > *cap) {
         size_t nc = *cap ? *cap * 2 : 128;
         while (nc < *len + slen + 1) nc *= 2;
-        *buf = (char *)realloc(*buf, nc);
+        if (!tv_realloc((void **)buf, nc)) return;
         *cap = nc;
     }
     memcpy(*buf + *len, s, slen);
@@ -330,9 +342,11 @@ tv_word *tv_tokens_to_words(const tinyasr_models *m, const tv_token *toks, int n
         } else if (clean[0]) {
             if (n >= cap) {
                 int nc = cap * 2;
-                ws = (tv_word *)realloc(ws, (size_t)nc * sizeof(tv_word));
-                wcap = (size_t *)realloc(wcap, (size_t)nc * sizeof(size_t));
-                wlen = (size_t *)realloc(wlen, (size_t)nc * sizeof(size_t));
+                if (!tv_realloc((void **)&ws, (size_t)nc * sizeof(tv_word)) ||
+                    !tv_realloc((void **)&wcap, (size_t)nc * sizeof(size_t)) ||
+                    !tv_realloc((void **)&wlen, (size_t)nc * sizeof(size_t))) {
+                    break;
+                }
                 memset(ws + cap, 0, (size_t)(nc - cap) * sizeof(tv_word));
                 memset(wcap + cap, 0, (size_t)(nc - cap) * sizeof(size_t));
                 memset(wlen + cap, 0, (size_t)(nc - cap) * sizeof(size_t));
@@ -370,8 +384,9 @@ tv_word *tv_tokens_to_words(const tinyasr_models *m, const tv_token *toks, int n
         const char *stop = (li && li->full_stop && li->full_stop[0]) ? li->full_stop : ".";
         size_t sl = strlen(ws[n - 1].text);
         size_t fl = strlen(stop);
-        ws[n - 1].text = (char *)realloc(ws[n - 1].text, sl + fl + 1);
-        memcpy(ws[n - 1].text + sl, stop, fl + 1);
+        if (tv_realloc((void **)&ws[n - 1].text, sl + fl + 1)) {
+            memcpy(ws[n - 1].text + sl, stop, fl + 1);
+        }
     }
     *out_n = n;
     return ws;

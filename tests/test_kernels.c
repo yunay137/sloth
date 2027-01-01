@@ -220,11 +220,83 @@ static void test_api_null_safety(void) {
     printf("[PASS] API null-safety & error handling\n");
 }
 
+static void write_u16le(FILE *fp, uint16_t v) {
+    uint8_t b[2] = { (uint8_t)v, (uint8_t)(v >> 8) };
+    fwrite(b, 1, 2, fp);
+}
+
+static void write_u32le(FILE *fp, uint32_t v) {
+    uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
+    fwrite(b, 1, 4, fp);
+}
+
+static int write_wav(const char *path, uint16_t fmt, uint16_t ch, uint32_t sr, uint16_t bps,
+                     const void *data, uint32_t data_len) {
+    FILE *fp = fopen(path, "wb");
+    if (!fp) return 0;
+    uint32_t byte_rate = sr * ch * (bps / 8 ? bps / 8 : 1);
+    uint16_t block_align = (uint16_t)(ch * (bps / 8 ? bps / 8 : 1));
+    fwrite("RIFF", 1, 4, fp);
+    write_u32le(fp, 36 + data_len);
+    fwrite("WAVE", 1, 4, fp);
+    fwrite("fmt ", 1, 4, fp);
+    write_u32le(fp, 16);
+    write_u16le(fp, fmt);
+    write_u16le(fp, ch);
+    write_u32le(fp, sr);
+    write_u32le(fp, byte_rate);
+    write_u16le(fp, block_align);
+    write_u16le(fp, bps);
+    fwrite("data", 1, 4, fp);
+    write_u32le(fp, data_len);
+    if (data_len) fwrite(data, 1, data_len, fp);
+    fclose(fp);
+    return 1;
+}
+
+static void test_wav_loader(void) {
+    const char *ok_path = "/tmp/tinyvoice_ok16.wav";
+    const char *bad0_path = "/tmp/tinyvoice_bps0.wav";
+    const char *bad4_path = "/tmp/tinyvoice_bps4.wav";
+    const char *bad24_path = "/tmp/tinyvoice_bps24.wav";
+    int16_t samples[8] = { 0, 1000, -1000, 2000, -2000, 0, 123, -123 };
+    assert(write_wav(ok_path, 1, 1, 16000, 16, samples, sizeof(samples)));
+    assert(write_wav(bad0_path, 1, 1, 16000, 0, samples, sizeof(samples)));
+    assert(write_wav(bad4_path, 1, 1, 16000, 4, samples, sizeof(samples)));
+    assert(write_wav(bad24_path, 1, 1, 16000, 24, samples, 6));
+
+    size_t n = 0;
+    float *pcm = tv_load_wav_16k(ok_path, &n);
+    assert(pcm && n == 8);
+    assert(pcm[1] > 0.0f && pcm[2] < 0.0f);
+    free(pcm);
+
+    assert(tv_load_wav_16k(bad0_path, &n) == NULL);
+    assert(tv_load_wav_16k(bad4_path, &n) == NULL);
+    assert(tv_load_wav_16k(bad24_path, &n) == NULL);
+    printf("[PASS] WAV loader accepts PCM16 and rejects bps=0/4/24\n");
+}
+
+static void test_realloc_helper(void) {
+    int *p = (int *)tv_malloc(4 * sizeof(int));
+    assert(p);
+    p[0] = 42;
+    assert(tv_realloc((void **)&p, 8 * sizeof(int)));
+    assert(p[0] == 42);
+    int *saved = p;
+    assert(!tv_realloc(NULL, 16));
+    assert(p == saved);
+    free(p);
+    printf("[PASS] tv_realloc keeps the original pointer on misuse/failure paths\n");
+}
+
 int main(void) {
     test_i4g64_accuracy();
     test_extra_kernels();
     test_fbank_and_vad();
     test_api_null_safety();
+    test_wav_loader();
+    test_realloc_helper();
     printf("ALL UNIT TESTS PASSED.\n");
     return 0;
 }

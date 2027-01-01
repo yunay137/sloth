@@ -86,6 +86,16 @@ static inline void *tv_calloc(size_t count, size_t size) {
     return calloc(count ? count : 1, size ? size : 1);
 }
 
+/* Resize *ptr to n bytes. On failure the original pointer is left unchanged. */
+static inline int tv_realloc(void **ptr, size_t n) {
+    void *p;
+    if (!ptr) return 0;
+    p = realloc(*ptr, n ? n : 1);
+    if (!p) return 0;
+    *ptr = p;
+    return 1;
+}
+
 /* ---------- Reusable bump arena (zero malloc/free inside hot inference loops) ---------- */
 typedef struct {
     uint8_t *base;
@@ -424,6 +434,9 @@ typedef struct {
 tinyasr_models *tv_tzf_load_file(const char *path, char *err, size_t err_len);
 tinyasr_models *tv_tzf_load_mem(const uint8_t *buf, size_t len, char *err, size_t err_len);
 int tv_find_lang(const tinyasr_models *m, const char *lang, char *err, size_t err_len);
+
+/* WAV loader: mono 16 kHz float32 in [-1, 1]. Errors go to stderr. */
+float *tv_load_wav_16k(const char *path, size_t *out_n);
 
 /* Zipformer2 encoder */
 float *tv_encode_full(const tinyasr_models *m, const float *feats, int t, int lang, int *out_te);

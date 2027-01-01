@@ -33,7 +33,7 @@ void tv_fbank_init(tv_fbank *fb) {
         fb->mel_first[b] = first < 0 ? 0 : first;
         fb->mel_len[b] = count;
         fb->mel_w[b] = (float *)tv_malloc((size_t)count * sizeof(float));
-        if (count > 0) memcpy(fb->mel_w[b], tmp, (size_t)count * sizeof(float));
+        if (fb->mel_w[b] && count > 0) memcpy(fb->mel_w[b], tmp, (size_t)count * sizeof(float));
     }
     for (int k = 0; k < TV_FBANK_FFT / 2; k++) {
         double a = -2.0 * M_PI * (double)k / (double)TV_FBANK_FFT;
