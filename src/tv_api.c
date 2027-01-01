@@ -169,10 +169,12 @@ tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang, 
         }
     }
     tv_dec_init(m, &s->dec, li);
-    if (!tv_arena_init(&s->arena, s->low_cpu ? (2u * 1024u * 1024u) : (4u * 1024u * 1024u))) {
-        tinyasr_session_free(s);
-        tv_set_err(err, err_len, "out of memory");
-        return NULL;
+    if (!m->is_zap) {
+        if (!tv_arena_init(&s->arena, s->low_cpu ? (2u * 1024u * 1024u) : (4u * 1024u * 1024u))) {
+            tinyasr_session_free(s);
+            tv_set_err(err, err_len, "out of memory");
+            return NULL;
+        }
     }
     s->vad_skip_enabled = 1;
     /* Low-end phones keep the streaming encoder result on commit instead of a second full pass. */

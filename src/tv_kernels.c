@@ -45,7 +45,7 @@ void tv_linear_free(tv_linear *l) {
     if (!l->q_borrowed) free(l->q);
     free(l->s);
     free(l->s16);
-    free(l->f32);
+    if (!l->f32_borrowed) free(l->f32);
     free(l->bias);
     memset(l, 0, sizeof(*l));
 }

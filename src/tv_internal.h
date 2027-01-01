@@ -184,6 +184,7 @@ typedef struct {
     float *f32; /* used only when TV_W_F32 */
     float *bias; /* length rows, or NULL */
     uint8_t q_borrowed; /* 1 if q points into model mmap */
+    uint8_t f32_borrowed; /* 1 if f32 points into model mmap */
 } tv_linear;
 
 void tv_linear_free(tv_linear *l);
@@ -414,7 +415,6 @@ typedef struct {
     int ds;
     int dim;
     tv_linear proj;
-    tv_linear proj_t;
     float input_scale;
     float *residual_scales; /* n_layers + 1 */
     tv_zap_layer *layers;

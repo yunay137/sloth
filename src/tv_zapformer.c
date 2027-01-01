@@ -165,60 +165,107 @@ static float *conv3_swash(const float *x, int t, int f, int cin, const tv_linear
 
 static int zap_embed_forward(const tv_zap_embed *e, const float *feats, int t, tv_pool *pool, float **out,
                              int *out_tc) {
-    int t0, f0, t1, f1, t2, f2;
-    float *x0 = conv3_swash(feats, t, TV_FBANK_BINS, 1, &e->c0, 1, 1, 1, 0, pool, &t0, &f0);
-    if (!x0) return 0;
-    float *x1 = conv3_swash(x0, t0, f0, 16, &e->c1, 2, 2, 0, 0, pool, &t1, &f1);
-    free(x0);
-    if (!x1) return 0;
-    float *rows = conv3_swash(x1, t1, f1, 64, &e->c2, 1, 2, 0, 3, pool, &t2, &f2);
-    free(x1);
-    if (!rows || t2 <= 6) {
-        free(rows);
-        return 0;
-    }
-    int tc = t2 - 6;
+    if (t < 3) return 0;
+    int t0_all = t - 2;
+    if (t0_all < 3) return 0;
+    int t1_all = (t0_all - 3) / 2 + 1;
+    if (t1_all < 3) return 0;
+    int t2_all = t1_all - 2;
+    if (t2_all <= 6) return 0;
+    int tc = t2_all - 6;
     int row = TV_ZAP_FW * TV_ZAP_C3;
-    float *z = (float *)tv_malloc((size_t)tc * row * sizeof(float));
+    float *emb = (float *)tv_malloc((size_t)tc * e->out.rows * sizeof(float));
+    int tc_tile = 64;
+    if (tc_tile > tc) tc_tile = tc;
     int tb = 16;
-    if (tb > tc) tb = tc;
+    if (tb > tc_tile) tb = tc_tile;
     float *y = (float *)tv_malloc((size_t)tb * row * sizeof(float));
     float *h = (float *)tv_malloc((size_t)tb * TV_ZAP_FW * e->pw1.rows * sizeof(float));
-    for (int i0 = 0; i0 < tc; i0 += tb) {
-        int ti = tc - i0 < tb ? tc - i0 : tb;
-        for (int di = 0; di < ti; di++) {
-            int i = i0 + di;
-            float *yi = y + (size_t)di * row;
-            for (int f = 0; f < TV_ZAP_FW; f++) {
-                float *a = yi + f * TV_ZAP_C3;
-                memcpy(a, e->dw_b, (size_t)TV_ZAP_C3 * sizeof(float));
-                int f0s = 3 - f;
-                if (f0s < 0) f0s = 0;
-                int f1s = 7;
-                if (TV_ZAP_FW + 3 - f < f1s) f1s = TV_ZAP_FW + 3 - f;
-                for (int dt = 0; dt < 7; dt++) {
-                    for (int df = f0s; df < f1s; df++) {
-                        int ff = f + df - 3;
-                        const float *w = e->dw_w + (size_t)(dt * 7 + df) * TV_ZAP_C3;
-                        const float *xv = rows + ((size_t)(i + dt) * TV_ZAP_FW + ff) * TV_ZAP_C3;
-                        zap_fmadd_vec(a, w, xv, TV_ZAP_C3);
+    float *zb = (float *)tv_malloc((size_t)tb * row * sizeof(float));
+    float *rows_tile = (float *)tv_malloc((size_t)(tc_tile + 6) * row * sizeof(float));
+
+    for (int tile0 = 0; tile0 < tc; tile0 += tc_tile) {
+        int tile_n = tc - tile0 < tc_tile ? tc - tile0 : tc_tile;
+        int c2_lo = tile0 > 3 ? tile0 - 3 : 0;
+        int c2_hi = tile0 + tile_n + 3 < t2_all ? tile0 + tile_n + 3 : t2_all;
+        int pad_l = tile0 < 3 ? 3 - tile0 : 0;
+        int pad_r = (tile0 + tile_n + 3 > t2_all) ? (tile0 + tile_n + 3 - t2_all) : 0;
+        int x1_lo = c2_lo;
+        int x1_hi = c2_hi + 2;
+        int x0_lo = 2 * x1_lo;
+        int x0_hi = 2 * (x1_hi - 1) + 3;
+        int in_len = x0_hi - x0_lo + 2;
+
+        int t0, f0, t1, f1, t2, f2;
+        float *x0 = conv3_swash(feats + (size_t)x0_lo * TV_FBANK_BINS, in_len, TV_FBANK_BINS, 1, &e->c0, 1, 1, 1, 0,
+                                pool, &t0, &f0);
+        if (!x0) {
+            free(rows_tile);
+            free(zb);
+            free(h);
+            free(y);
+            free(emb);
+            return 0;
+        }
+        float *x1 = conv3_swash(x0, t0, f0, 16, &e->c1, 2, 2, 0, 0, pool, &t1, &f1);
+        free(x0);
+        if (!x1) {
+            free(rows_tile);
+            free(zb);
+            free(h);
+            free(y);
+            free(emb);
+            return 0;
+        }
+        float *c2 = conv3_swash(x1, t1, f1, 64, &e->c2, 1, 2, 0, 0, pool, &t2, &f2);
+        free(x1);
+        if (!c2) {
+            free(rows_tile);
+            free(zb);
+            free(h);
+            free(y);
+            free(emb);
+            return 0;
+        }
+        if (pad_l > 0) memset(rows_tile, 0, (size_t)pad_l * row * sizeof(float));
+        memcpy(rows_tile + (size_t)pad_l * row, c2, (size_t)t2 * row * sizeof(float));
+        if (pad_r > 0) memset(rows_tile + (size_t)(pad_l + t2) * row, 0, (size_t)pad_r * row * sizeof(float));
+        free(c2);
+
+        for (int sub = 0; sub < tile_n; sub += tb) {
+            int ti = tile_n - sub < tb ? tile_n - sub : tb;
+            for (int di = 0; di < ti; di++) {
+                int i = sub + di;
+                float *yi = y + (size_t)di * row;
+                for (int f = 0; f < TV_ZAP_FW; f++) {
+                    float *a = yi + f * TV_ZAP_C3;
+                    memcpy(a, e->dw_b, (size_t)TV_ZAP_C3 * sizeof(float));
+                    int f0s = 3 - f;
+                    if (f0s < 0) f0s = 0;
+                    int f1s = 7;
+                    if (TV_ZAP_FW + 3 - f < f1s) f1s = TV_ZAP_FW + 3 - f;
+                    for (int dt = 0; dt < 7; dt++) {
+                        for (int df = f0s; df < f1s; df++) {
+                            int ff = f + df - 3;
+                            const float *w = e->dw_w + (size_t)(dt * 7 + df) * TV_ZAP_C3;
+                            const float *xv = rows_tile + ((size_t)(i + dt) * TV_ZAP_FW + ff) * TV_ZAP_C3;
+                            zap_fmadd_vec(a, w, xv, TV_ZAP_C3);
+                        }
                     }
                 }
             }
+            int m_rows = ti * TV_ZAP_FW;
+            tv_linear_apply(&e->pw1, y, m_rows, h, pool);
+            tv_swash(h, (size_t)m_rows * e->pw1.rows);
+            tv_linear_apply(&e->pw2, h, m_rows, zb, pool);
+            add_inplace(zb, rows_tile + (size_t)(3 + sub) * row, ti * row);
+            tv_linear_apply(&e->out, zb, ti, emb + (size_t)(tile0 + sub) * e->out.rows, pool);
         }
-        int m_rows = ti * TV_ZAP_FW;
-        tv_linear_apply(&e->pw1, y, m_rows, h, pool);
-        tv_swash(h, (size_t)m_rows * e->pw1.rows);
-        float *zb = z + (size_t)i0 * row;
-        tv_linear_apply(&e->pw2, h, m_rows, zb, pool);
-        add_inplace(zb, rows + (size_t)(3 + i0) * row, ti * row);
     }
+    free(rows_tile);
+    free(zb);
     free(h);
     free(y);
-    free(rows);
-    float *emb = (float *)tv_malloc((size_t)tc * e->out.rows * sizeof(float));
-    tv_linear_apply(&e->out, z, tc, emb, pool);
-    free(z);
     for (int i = 0; i < tc * e->out.rows; i++) emb[i] *= 0.15f;
     *out = emb;
     *out_tc = tc;
@@ -279,27 +326,56 @@ static float *angular_freq_basis(int max_neg, int max_pos) {
 
 static void zap_ffn_forward(const tv_zap_ffn *ff, const float *x, int t, tv_pool *pool, float *y) {
     int hid = ff->in_proj.rows;
-    float *h = (float *)tv_malloc((size_t)t * hid * sizeof(float));
-    tv_linear_apply(&ff->in_proj, x, t, h, pool);
-    tv_silu(h, (size_t)t * hid);
-    tv_linear_apply(&ff->out_proj, h, t, y, pool);
+    int din = ff->in_proj.cols;
+    int dout = ff->out_proj.rows;
+    int tb = t < 128 ? t : 128;
+    float *h = (float *)tv_malloc((size_t)tb * hid * sizeof(float));
+    for (int i0 = 0; i0 < t; i0 += tb) {
+        int ti = t - i0 < tb ? t - i0 : tb;
+        tv_linear_apply(&ff->in_proj, x + (size_t)i0 * din, ti, h, pool);
+        tv_silu(h, (size_t)ti * hid);
+        tv_linear_apply(&ff->out_proj, h, ti, y + (size_t)i0 * dout, pool);
+    }
     free(h);
 }
 
-static void zap_conv_forward(const tv_zap_conv *cv, const float *x, int t, tv_pool *pool, float *out) {
+static void zap_ffn_add(const tv_zap_ffn *ff, float *x, int t, tv_pool *pool) {
+    int hid = ff->in_proj.rows;
+    int din = ff->in_proj.cols;
+    int dout = ff->out_proj.rows;
+    int tb = t < 128 ? t : 128;
+    float *h = (float *)tv_malloc((size_t)tb * hid * sizeof(float));
+    float *yt = (float *)tv_malloc((size_t)tb * dout * sizeof(float));
+    for (int i0 = 0; i0 < t; i0 += tb) {
+        int ti = t - i0 < tb ? t - i0 : tb;
+        tv_linear_apply(&ff->in_proj, x + (size_t)i0 * din, ti, h, pool);
+        tv_silu(h, (size_t)ti * hid);
+        tv_linear_apply(&ff->out_proj, h, ti, yt, pool);
+        add_inplace(x + (size_t)i0 * dout, yt, ti * dout);
+    }
+    free(yt);
+    free(h);
+}
+
+static void zap_conv_add(const tv_zap_conv *cv, float *x, int t, tv_pool *pool) {
     int d = cv->dim, k = cv->kernel, left = k - 1;
-    float *xs = (float *)tv_malloc((size_t)t * d * sizeof(float));
-    for (int i = 0; i < t * d; i++) xs[i] = x[i] * 3.0f;
-    float *xy = (float *)tv_malloc((size_t)t * 2 * d * sizeof(float));
-    tv_linear_apply(&cv->in_proj, xs, t, xy, pool);
-    free(xs);
     float *x_part = (float *)tv_malloc((size_t)t * d * sizeof(float));
     float *y_gate = (float *)tv_malloc((size_t)t * d * sizeof(float));
-    for (int i = 0; i < t; i++) {
-        memcpy(x_part + (size_t)i * d, xy + (size_t)i * 2 * d, (size_t)d * sizeof(float));
-        memcpy(y_gate + (size_t)i * d, xy + (size_t)i * 2 * d + d, (size_t)d * sizeof(float));
+    int tb = t < 128 ? t : 128;
+    float *xs = (float *)tv_malloc((size_t)tb * d * sizeof(float));
+    float *xy = (float *)tv_malloc((size_t)tb * 2 * d * sizeof(float));
+    for (int i0 = 0; i0 < t; i0 += tb) {
+        int ti = t - i0 < tb ? t - i0 : tb;
+        const float *xb = x + (size_t)i0 * d;
+        for (int i = 0; i < ti * d; i++) xs[i] = xb[i] * 3.0f;
+        tv_linear_apply(&cv->in_proj, xs, ti, xy, pool);
+        for (int di = 0; di < ti; di++) {
+            memcpy(x_part + (size_t)(i0 + di) * d, xy + (size_t)di * 2 * d, (size_t)d * sizeof(float));
+            memcpy(y_gate + (size_t)(i0 + di) * d, xy + (size_t)di * 2 * d + d, (size_t)d * sizeof(float));
+        }
     }
     free(xy);
+    free(xs);
     tv_sigmoid_inplace(y_gate, (size_t)t * d);
     float *h = (float *)tv_malloc((size_t)t * d * sizeof(float));
     float *cumsum = (float *)tv_calloc((size_t)d, sizeof(float));
@@ -321,23 +397,32 @@ static void zap_conv_forward(const tv_zap_conv *cv, const float *x, int t, tv_po
     free(x_part);
     free(y_gate);
     tv_silu(h, (size_t)t * d);
-    tv_linear_apply(&cv->out_proj, h, t, out, pool);
+    float *ot = (float *)tv_malloc((size_t)tb * d * sizeof(float));
+    for (int i0 = 0; i0 < t; i0 += tb) {
+        int ti = t - i0 < tb ? t - i0 : tb;
+        tv_linear_apply(&cv->out_proj, h + (size_t)i0 * d, ti, ot, pool);
+        add_inplace(x + (size_t)i0 * d, ot, ti * d);
+    }
+    free(ot);
     free(h);
 }
 
-static void zap_attn_forward(const tv_zap_attn *at, const float *x_qkp, const float *x_vg, int t, int dim,
-                             const float *basis, int max_neg, int n_lags, int chunk_s, int left_chunks, tv_pool *pool,
-                             float *out) {
+static void zap_attn_add(const tv_zap_attn *at, const float *x_qkp, float *x_vg, int t, int dim, const float *basis,
+                         int max_neg, int n_lags, int chunk_s, int left_chunks, tv_pool *pool) {
     int h = at->heads, qd = at->qd, pd = at->pd, vd = at->vd;
     int qdim = h * qd, vdim = h * vd;
     int qkp_dim = 2 * qdim + h * pd;
     int nf2 = 2 * TV_ZAP_FREQS;
 
-    float *xq = (float *)tv_malloc((size_t)t * dim * sizeof(float));
-    memcpy(xq, x_qkp, (size_t)t * dim * sizeof(float));
-    rms_norm_apply(&at->in_norm, xq, t, dim);
+    int tb = t < 128 ? t : 128;
     float *qkp = (float *)tv_malloc((size_t)t * qkp_dim * sizeof(float));
-    tv_linear_apply(&at->qkp_in_proj, xq, t, qkp, pool);
+    float *xq = (float *)tv_malloc((size_t)tb * dim * sizeof(float));
+    for (int i0 = 0; i0 < t; i0 += tb) {
+        int ti = t - i0 < tb ? t - i0 : tb;
+        memcpy(xq, x_qkp + (size_t)i0 * dim, (size_t)ti * dim * sizeof(float));
+        rms_norm_apply(&at->in_norm, xq, ti, dim);
+        tv_linear_apply(&at->qkp_in_proj, xq, ti, qkp + (size_t)i0 * qkp_dim, pool);
+    }
     free(xq);
 
     /* rwb = rel_w @ basis.T : (h*pd) x n_lags */
@@ -351,110 +436,124 @@ static void zap_attn_forward(const tv_zap_attn *at, const float *x_qkp, const fl
         }
     }
 
-    float *vg = (float *)tv_malloc((size_t)t * 3 * vdim * sizeof(float));
-    tv_linear_apply(&at->vg_in_proj, x_vg, t, vg, pool);
     float *v_all = (float *)tv_malloc((size_t)t * vdim * sizeof(float));
     float *g_out = (float *)tv_malloc((size_t)t * vdim * sizeof(float));
-    for (int i = 0; i < t; i++) {
-        const float *src = vg + (size_t)i * 3 * vdim;
-        float *v = v_all + (size_t)i * vdim;
-        float *go = g_out + (size_t)i * vdim;
-        for (int c = 0; c < vdim; c++) {
-            float gin = tv_sigmoid(src[vdim + c]);
-            v[c] = src[c] * gin;
-            go[c] = tv_sigmoid(src[2 * vdim + c]);
+    float *vg = (float *)tv_malloc((size_t)tb * 3 * vdim * sizeof(float));
+    for (int i0 = 0; i0 < t; i0 += tb) {
+        int ti = t - i0 < tb ? t - i0 : tb;
+        tv_linear_apply(&at->vg_in_proj, x_vg + (size_t)i0 * dim, ti, vg, pool);
+        for (int di = 0; di < ti; di++) {
+            const float *src = vg + (size_t)di * 3 * vdim;
+            float *v = v_all + (size_t)(i0 + di) * vdim;
+            float *go = g_out + (size_t)(i0 + di) * vdim;
+            for (int c = 0; c < vdim; c++) {
+                float gin = tv_sigmoid(src[vdim + c]);
+                v[c] = src[c] * gin;
+                go[c] = tv_sigmoid(src[2 * vdim + c]);
+            }
         }
     }
     free(vg);
-
-    float *wm = (float *)tv_malloc((size_t)t * vdim * sizeof(float));
-    float *cumsum = (float *)tv_calloc((size_t)vdim, sizeof(float));
-    for (int i = 0; i < t; i++) {
-        float inv_n = 1.0f / (float)(i + 1);
-        const float *vi = v_all + (size_t)i * vdim;
-        float *wmi = wm + (size_t)i * vdim;
-        for (int c = 0; c < vdim; c++) {
-            cumsum[c] += vi[c];
-            wmi[c] = cumsum[c] * inv_n * at->wm_w[c];
-        }
-    }
-    free(cumsum);
 
     /* Fused windowed attention per head and row:
      * Only computes QK, positional bias, softmax, and WV over [lo_j, hi_j),
      * avoiding O(t^2) buffers and masked subnormal multiplies. */
     float k_scale = 1.0f / sqrtf((float)qd);
-    float *out_v = (float *)tv_calloc((size_t)t * vdim, sizeof(float));
+    float *out_v = (float *)tv_malloc((size_t)tb * vdim * sizeof(float));
+    float *ot = (float *)tv_malloc((size_t)tb * dim * sizeof(float));
     float *srow = (float *)tv_malloc((size_t)t * sizeof(float));
     float *q_scaled = (float *)tv_malloc((size_t)qd * sizeof(float));
-    for (int hi = 0; hi < h; hi++) {
-        const float *rwb_h = rwb + (size_t)hi * pd * n_lags;
-        int q_off = hi * qd;
-        int k_off = qdim + hi * qd;
-        int p_off = 2 * qdim + hi * pd;
-        int v_off = hi * vd;
-        for (int i = 0; i < t; i++) {
-            int lo_j = 0, hi_j = t;
-            if (chunk_s > 0) {
-                int tc = i / chunk_s;
-                int lo_c = tc - left_chunks;
-                if (lo_c < 0) lo_c = 0;
-                lo_j = lo_c * chunk_s;
-                hi_j = (tc + 1) * chunk_s;
-                if (hi_j > t) hi_j = t;
-            }
-            int span = hi_j - lo_j;
-            const float *qrow = qkp + (size_t)i * qkp_dim;
-            for (int c = 0; c < qd; c++) q_scaled[c] = qrow[q_off + c] * k_scale;
-            for (int j = 0; j < span; j++) {
-                const float *krow = qkp + (size_t)(lo_j + j) * qkp_dim + k_off;
-                srow[j] = zap_dot_f32(q_scaled, krow, qd);
-            }
-            const float *prow = qrow + p_off;
-            int lag0 = max_neg + (lo_j - i);
-            for (int c = 0; c < pd; c++) {
-                zap_axpy_f32(srow, prow[c], rwb_h + (size_t)c * n_lags + lag0, span);
-            }
-            tv_softmax_inplace(srow, (size_t)span);
-            float *dst = out_v + (size_t)i * vdim + v_off;
-            for (int j = 0; j < span; j++) {
-                zap_axpy_f32(dst, srow[j], v_all + (size_t)(lo_j + j) * vdim + v_off, vd);
+    float *cumsum = (float *)tv_calloc((size_t)vdim, sizeof(float));
+    for (int i0 = 0; i0 < t; i0 += tb) {
+        int ti = t - i0 < tb ? t - i0 : tb;
+        memset(out_v, 0, (size_t)ti * vdim * sizeof(float));
+        for (int hi = 0; hi < h; hi++) {
+            const float *rwb_h = rwb + (size_t)hi * pd * n_lags;
+            int q_off = hi * qd;
+            int k_off = qdim + hi * qd;
+            int p_off = 2 * qdim + hi * pd;
+            int v_off = hi * vd;
+            for (int di = 0; di < ti; di++) {
+                int i = i0 + di;
+                int lo_j = 0, hi_j = t;
+                if (chunk_s > 0) {
+                    int tc = i / chunk_s;
+                    int lo_c = tc - left_chunks;
+                    if (lo_c < 0) lo_c = 0;
+                    lo_j = lo_c * chunk_s;
+                    hi_j = (tc + 1) * chunk_s;
+                    if (hi_j > t) hi_j = t;
+                }
+                int span = hi_j - lo_j;
+                const float *qrow = qkp + (size_t)i * qkp_dim;
+                for (int c = 0; c < qd; c++) q_scaled[c] = qrow[q_off + c] * k_scale;
+                for (int j = 0; j < span; j++) {
+                    const float *krow = qkp + (size_t)(lo_j + j) * qkp_dim + k_off;
+                    srow[j] = zap_dot_f32(q_scaled, krow, qd);
+                }
+                const float *prow = qrow + p_off;
+                int lag0 = max_neg + (lo_j - i);
+                for (int c = 0; c < pd; c++) {
+                    zap_axpy_f32(srow, prow[c], rwb_h + (size_t)c * n_lags + lag0, span);
+                }
+                tv_softmax_inplace(srow, (size_t)span);
+                float *dst = out_v + (size_t)di * vdim + v_off;
+                for (int j = 0; j < span; j++) {
+                    zap_axpy_f32(dst, srow[j], v_all + (size_t)(lo_j + j) * vdim + v_off, vd);
+                }
             }
         }
+        for (int di = 0; di < ti; di++) {
+            int i = i0 + di;
+            float inv_n = 1.0f / (float)(i + 1);
+            const float *vi = v_all + (size_t)i * vdim;
+            float *oi = out_v + (size_t)di * vdim;
+            const float *gi = g_out + (size_t)i * vdim;
+            for (int c = 0; c < vdim; c++) {
+                cumsum[c] += vi[c];
+                oi[c] = (oi[c] + cumsum[c] * inv_n * at->wm_w[c]) * gi[c];
+            }
+        }
+        tv_linear_apply(&at->out_proj, out_v, ti, ot, pool);
+        add_inplace(x_vg + (size_t)i0 * dim, ot, ti * dim);
     }
+    free(cumsum);
     free(q_scaled);
     free(srow);
-
-    for (int i = 0; i < t * vdim; i++) out_v[i] = (out_v[i] + wm[i]) * g_out[i];
-    tv_linear_apply(&at->out_proj, out_v, t, out, pool);
-
+    free(ot);
+    free(out_v);
     free(qkp);
     free(rwb);
     free(v_all);
     free(g_out);
-    free(wm);
-    free(out_v);
 }
 
 static void zap_layer_forward(tv_zap_layer *ly, float *src, int t, int dim, const float *basis, int max_neg, int n_lags,
                               int chunk_s, int left_chunks, tv_pool *pool) {
     float *orig = (float *)tv_malloc((size_t)t * dim * sizeof(float));
     memcpy(orig, src, (size_t)t * dim * sizeof(float));
-    float *tmp = (float *)tv_malloc((size_t)t * dim * sizeof(float));
-    zap_ffn_forward(&ly->ff1, src, t, pool, tmp);
-    add_inplace(src, tmp, t * dim);
-    zap_attn_forward(&ly->attn, orig, src, t, dim, basis, max_neg, n_lags, chunk_s, left_chunks, pool, tmp);
-    add_inplace(src, tmp, t * dim);
+    zap_ffn_add(&ly->ff1, src, t, pool);
+    zap_attn_add(&ly->attn, orig, src, t, dim, basis, max_neg, n_lags, chunk_s, left_chunks, pool);
     if (ly->has_conv) {
-        zap_conv_forward(&ly->conv, src, t, pool, tmp);
-        add_inplace(src, tmp, t * dim);
-        zap_ffn_forward(&ly->ff2, src, t, pool, tmp);
-        add_inplace(src, tmp, t * dim);
+        zap_conv_add(&ly->conv, src, t, pool);
+        zap_ffn_add(&ly->ff2, src, t, pool);
     }
     for (int i = 0; i < t * dim; i++) src[i] = orig[i] + 0.25f * (src[i] - orig[i]);
     cseq_norm_apply(&ly->norm, src, t, dim);
     free(orig);
-    free(tmp);
+}
+
+static void zap_proj_t_add(const tv_linear *proj, const float *bypass, int t, float *x_full) {
+    int dim = proj->rows;
+    int full_dim = proj->cols;
+    const float *w = proj->f32;
+    for (int i = 0; i < t; i++) {
+        const float *bi = bypass + (size_t)i * dim;
+        float *xi = x_full + (size_t)i * full_dim;
+        for (int r = 0; r < dim; r++) {
+            zap_axpy_f32(xi, bi[r], w + (size_t)r * full_dim, full_dim);
+        }
+    }
 }
 
 static void zap_stack_forward(tv_zap_stack *st, float *x_full, int t_pad, int d0, int chunk_size, int left_chunks,
@@ -488,11 +587,9 @@ static void zap_stack_forward(tv_zap_stack *st, float *x_full, int t_pad, int d0
     }
     free(src);
     free(basis);
-    float *delta = (float *)tv_malloc((size_t)t * full_dim * sizeof(float));
-    tv_linear_apply(&st->proj_t, bypass, t, delta, pool);
+    (void)full_dim;
+    zap_proj_t_add(&st->proj, bypass, t, x_full);
     free(bypass);
-    add_inplace(x_full, delta, t * full_dim);
-    free(delta);
 }
 
 float *tv_zap_encode(const tinyasr_models *m, const float *feats, int t, int lang, int chunk_size, int left_frames,
@@ -541,7 +638,6 @@ void tv_zap_free(tv_zapformer *z) {
         for (int s = 0; s < z->n_stacks; s++) {
             tv_zap_stack *st = &z->stacks[s];
             tv_linear_free(&st->proj);
-            tv_linear_free(&st->proj_t);
             free(st->residual_scales);
             for (int l = 0; l < st->n_layers; l++) {
                 tv_zap_layer *ly = &st->layers[l];
@@ -985,11 +1081,9 @@ float *tv_zap_encode_chunk(const tinyasr_models *m, const float *feats, int win_
         free(orig);
         free(tmp);
         free(src);
-        float *delta = (float *)tv_malloc((size_t)t * full_dim * sizeof(float));
-        tv_linear_apply(&sk->proj_t, bypass, t, delta, m->pool);
+        (void)full_dim;
+        zap_proj_t_add(&sk->proj, bypass, t, e);
         free(bypass);
-        add_inplace(e, delta, t * full_dim);
-        free(delta);
     }
     int t_out = tc / m->zap.out_ds;
     rms_norm_apply(&m->zap.out_norm, e, t_out, m->zap.enc_dim);
