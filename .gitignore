@@ -10,7 +10,11 @@ test_kernels
 *.tzf.gz
 *.wav
 mobile/android/build_arm64/
+mobile/android/.gradle/
+mobile/android/.kotlin/
+mobile/android/app/.cxx/
 mobile/ios/build/
+
 blood_tinyvoice/.blood/
 **/.gradle/
 **/.cxx/

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sloth</string>
+    <string name="a11y_description">Shows a sloth bubble above the keyboard when a text field is focused, then types spoken words into that field.</string>
+    <string name="a11y_summary">Voice typing over any keyboard</string>
+    <string name="bubble_desc">Sloth dictation. Tap to speak. Hold to hide.</string>
+    <string name="no_packs">Add a language pack to start.</string>
+    <string name="need_mic">Allow the microphone to dictate.</string>
+    <string name="need_pack">Add a language pack first.</string>
+    <string name="listening">Listening</string>
+    <string name="processing">Finishing</string>
+    <string name="ready">Ready</string>
+    <string name="done">Done</string>
+    <string name="choose_notes">Notes app</string>
+    <string name="widget_label">Dictate</string>
+    <string name="dictate">Dictate</string>
+    <string name="stop">Stop</string>
+    <string name="speak_hint">Your words appear here</string>
+    <string name="setup">Setup</string>
+    <string name="grant_mic">Allow microphone</string>
+    <string name="enable_overlay">Turn on the bubble</string>
+    <string name="import_pack">Add language pack</string>
+    <string name="delete_pack">Remove pack</string>
+    <string name="show_bubble">Show bubble over keyboard</string>
+    <string name="show_creature">Show builder at the cursor</string>
+    <string name="language">Language</string>
+    <string name="help_short">Tap Dictate, speak, then Stop. The bubble works in other apps after setup.</string>
+</resources>
