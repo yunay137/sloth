@@ -6,6 +6,7 @@ typedef struct {
     uint8_t kind;     /* 0 = f32, 1 = int */
     uint8_t ndim;
     uint32_t dims[6];
+    size_t numel;
     uint8_t bits;
     uint32_t group;
     uint8_t scale_type; /* 0 = f32, 1 = f16 */
@@ -174,10 +175,32 @@ static float *read_scales_f32(tzf_file *f, const tzf_meta *t, size_t count) {
     return sc;
 }
 
+/* Caps stay well above shipped TinyASR Zipformer packs (vocab 4k, dims <= 4k). */
+#define TV_TZF_MAX_DIM    1048576u
+#define TV_TZF_MAX_NUMEL  268435456ull
+#define TV_TZF_MAX_GROUP  1048576u
+
+static int tv_size_mul(size_t a, size_t b, size_t *out) {
+    if (b != 0 && a > SIZE_MAX / b) return 0;
+    *out = a * b;
+    return 1;
+}
+
+static int tv_size_add(size_t a, size_t b, size_t *out) {
+    if (a > SIZE_MAX - b) return 0;
+    *out = a + b;
+    return 1;
+}
+
 static size_t meta_numel(const tzf_meta *t) {
-    size_t n = 1;
-    for (int i = 0; i < t->ndim; i++) n *= t->dims[i];
-    return n;
+    return t->numel;
+}
+
+static int cfg_get_range(const tzf_file *f, const char *key, int32_t lo, int32_t hi, int32_t *out) {
+    int32_t v = 0;
+    if (!cfg_get(f, key, &v) || v < lo || v > hi) return 0;
+    *out = v;
+    return 1;
 }
 
 static float *load_tensor_f32(tzf_file *f, const char *name, size_t expect_len) {
@@ -190,6 +213,7 @@ static float *load_tensor_f32(tzf_file *f, const char *name, size_t expect_len) 
         if (!src_read_at(&f->src, t->raw_off, out, numel * sizeof(float))) { free(out); return NULL; }
         return out;
     }
+    if (t->ndim == 0 || t->dims[0] == 0) return NULL;
     size_t rows = t->dims[0];
     size_t cols = numel / rows;
     uint8_t *raw = (uint8_t *)tv_malloc(t->raw_len);
@@ -232,7 +256,7 @@ static int load_linear_named(tzf_file *f, const char *wname, const char *bname,
                              int expect_n, int expect_k, tv_linear *out) {
     memset(out, 0, sizeof(*out));
     tzf_meta *t = find_tensor(f, wname);
-    if (!t || t->ndim < 2) return 0;
+    if (!t || t->ndim < 2 || t->dims[0] == 0 || t->dims[0] > (uint32_t)INT32_MAX) return 0;
     int rows = (int)t->dims[0];
     int cols = (int)(meta_numel(t) / t->dims[0]);
     if (expect_n > 0 && rows != expect_n) return 0;
@@ -413,36 +437,68 @@ static int parse_tzf_header(tzf_file *f, char *err, size_t err_len) {
                 tv_set_err(err, err_len, "model file: truncated tensor dims");
                 return 0;
             }
-            numel *= tm->dims[d];
+            if (tm->dims[d] == 0 || tm->dims[d] > TV_TZF_MAX_DIM ||
+                !tv_size_mul(numel, (size_t)tm->dims[d], &numel) ||
+                numel > (size_t)TV_TZF_MAX_NUMEL) {
+                tv_set_err(err, err_len, "model file: tensor size overflow");
+                return 0;
+            }
         }
+        tm->numel = numel;
         if (tm->kind == 0) {
             if (!src_align4(&f->src)) { tv_set_err(err, err_len, "model file: truncated align"); return 0; }
-            tm->raw_len = numel * 4;
+            if (!tv_size_mul(numel, 4, &tm->raw_len)) {
+                tv_set_err(err, err_len, "model file: tensor size overflow");
+                return 0;
+            }
             if (!src_skip(&f->src, tm->raw_len, &tm->raw_off)) {
                 tv_set_err(err, err_len, "model file: truncated tensor data");
                 return 0;
             }
         } else if (tm->kind == 1) {
             if (!read_u8(&f->src, &tm->bits) || !read_u32(&f->src, &tm->group) || !read_u8(&f->src, &tm->scale_type) ||
-                tm->ndim == 0 || tm->dims[0] == 0 || tm->group == 0) {
+                tm->ndim == 0 || tm->dims[0] == 0 || tm->group == 0 || tm->group > TV_TZF_MAX_GROUP) {
                 tv_set_err(err, err_len, "model file: invalid quantized tensor metadata");
                 return 0;
             }
             if (!src_align4(&f->src)) { tv_set_err(err, err_len, "model file: truncated align"); return 0; }
             size_t rows = tm->dims[0];
             size_t cols = numel / rows;
-            tm->n_groups = (cols + tm->group - 1) / tm->group;
-            tm->row_pad = tm->n_groups * tm->group;
-            size_t total = rows * tm->row_pad;
-            if (tm->bits == 4) tm->raw_len = (total + 1) / 2;
-            else if (tm->bits == 8) tm->raw_len = total;
+            size_t cols_pad = 0;
+            if (!tv_size_add(cols, (size_t)tm->group - 1, &cols_pad)) {
+                tv_set_err(err, err_len, "model file: tensor size overflow");
+                return 0;
+            }
+            tm->n_groups = cols_pad / tm->group;
+            if (!tv_size_mul(tm->n_groups, (size_t)tm->group, &tm->row_pad)) {
+                tv_set_err(err, err_len, "model file: tensor size overflow");
+                return 0;
+            }
+            size_t total = 0;
+            if (!tv_size_mul(rows, tm->row_pad, &total)) {
+                tv_set_err(err, err_len, "model file: tensor size overflow");
+                return 0;
+            }
+            if (tm->bits == 4) {
+                size_t total_p1 = 0;
+                if (!tv_size_add(total, 1, &total_p1)) {
+                    tv_set_err(err, err_len, "model file: tensor size overflow");
+                    return 0;
+                }
+                tm->raw_len = total_p1 / 2;
+            } else if (tm->bits == 8) tm->raw_len = total;
             else { tv_set_err(err, err_len, "model file: unsupported int width"); return 0; }
             if (!src_skip(&f->src, tm->raw_len, &tm->raw_off)) {
                 tv_set_err(err, err_len, "model file: truncated quantized codes");
                 return 0;
             }
             if (!src_align4(&f->src)) { tv_set_err(err, err_len, "model file: truncated align"); return 0; }
-            tm->scale_len = rows * tm->n_groups * (tm->scale_type == 1 ? 2 : 4);
+            size_t n_scales = 0;
+            if (!tv_size_mul(rows, tm->n_groups, &n_scales) ||
+                !tv_size_mul(n_scales, tm->scale_type == 1 ? 2 : 4, &tm->scale_len)) {
+                tv_set_err(err, err_len, "model file: tensor size overflow");
+                return 0;
+            }
             if (!src_skip(&f->src, tm->scale_len, &tm->scale_off)) {
                 tv_set_err(err, err_len, "model file: truncated scales");
                 return 0;
@@ -511,15 +567,31 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
     }
 
     int32_t n_stacks = 0, pos_dim = 0, left = 0, chunk = 0, context = 0, n_langs = 0, shared = 0, lang_size = 0;
-    if (!cfg_get(f, "n_stacks", &n_stacks) || n_stacks < 1 || n_stacks > 16 ||
+    if (!cfg_get(f, "n_stacks", &n_stacks) ||
         !cfg_get(f, "pos_dim", &pos_dim) ||
         !cfg_get(f, "left_context", &left) ||
         !cfg_get(f, "chunk", &chunk) ||
         !cfg_get(f, "context", &context) ||
-        !cfg_get(f, "n_langs", &n_langs) || n_langs < 1 || n_langs > 256 ||
+        !cfg_get(f, "n_langs", &n_langs) ||
         !cfg_get(f, "shared", &shared) ||
         !cfg_get(f, "lang_size", &lang_size)) {
         tv_set_err(err, err_len, "model file: missing required Zipformer config");
+        return NULL;
+    }
+    if (n_stacks < 1 || n_stacks > 16 ||
+        pos_dim < 2 || pos_dim > 1024 ||
+        left < 0 || left > 1024 ||
+        chunk < 1 || chunk > 512 ||
+        context < 1 || context > 16 ||
+        n_langs < 1 || n_langs > 256 ||
+        shared < 0 || shared > 65536 ||
+        lang_size < 0 || lang_size > 65536 ||
+        (shared == 0 && lang_size == 0)) {
+        tv_set_err(err, err_len, "model file: invalid Zipformer config");
+        return NULL;
+    }
+    if (f->n_pieces < 1) {
+        tv_set_err(err, err_len, "model file: empty vocabulary");
         return NULL;
     }
 
@@ -537,13 +609,13 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
     for (int s = 0; s < n_stacks; s++) {
         char k[64];
         int32_t dim, nl, ds, heads, qd, pd, kernel;
-        snprintf(k, sizeof(k), "encoder_dim.%d", s); if (!cfg_get(f, k, &dim)) goto fail;
-        snprintf(k, sizeof(k), "num_encoder_layers.%d", s); if (!cfg_get(f, k, &nl)) goto fail;
-        snprintf(k, sizeof(k), "downsampling_factor.%d", s); if (!cfg_get(f, k, &ds)) goto fail;
-        snprintf(k, sizeof(k), "num_heads.%d", s); if (!cfg_get(f, k, &heads)) goto fail;
-        snprintf(k, sizeof(k), "query_head_dim.%d", s); if (!cfg_get(f, k, &qd)) goto fail;
-        snprintf(k, sizeof(k), "pos_head_dim.%d", s); if (!cfg_get(f, k, &pd)) goto fail;
-        snprintf(k, sizeof(k), "cnn_module_kernel.%d", s); if (!cfg_get(f, k, &kernel)) goto fail;
+        snprintf(k, sizeof(k), "encoder_dim.%d", s); if (!cfg_get_range(f, k, 4, 4096, &dim)) { tv_set_err(err, err_len, "model file: invalid Zipformer config"); goto fail; }
+        snprintf(k, sizeof(k), "num_encoder_layers.%d", s); if (!cfg_get_range(f, k, 1, 64, &nl)) { tv_set_err(err, err_len, "model file: invalid Zipformer config"); goto fail; }
+        snprintf(k, sizeof(k), "downsampling_factor.%d", s); if (!cfg_get_range(f, k, 1, 64, &ds)) { tv_set_err(err, err_len, "model file: invalid Zipformer config"); goto fail; }
+        snprintf(k, sizeof(k), "num_heads.%d", s); if (!cfg_get_range(f, k, 1, 64, &heads)) { tv_set_err(err, err_len, "model file: invalid Zipformer config"); goto fail; }
+        snprintf(k, sizeof(k), "query_head_dim.%d", s); if (!cfg_get_range(f, k, 1, 1024, &qd)) { tv_set_err(err, err_len, "model file: invalid Zipformer config"); goto fail; }
+        snprintf(k, sizeof(k), "pos_head_dim.%d", s); if (!cfg_get_range(f, k, 1, 1024, &pd)) { tv_set_err(err, err_len, "model file: invalid Zipformer config"); goto fail; }
+        snprintf(k, sizeof(k), "cnn_module_kernel.%d", s); if (!cfg_get_range(f, k, 1, 255, &kernel)) { tv_set_err(err, err_len, "model file: invalid Zipformer config"); goto fail; }
 
         tv_stack *st = &m->stacks[s];
         st->dim = dim;
@@ -660,6 +732,7 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
     /* encoder.downsample_output.bias */
     tzf_meta *odm = find_tensor(f, "encoder.downsample_output.bias");
     if (!odm) goto fail;
+    if (meta_numel(odm) < 1 || meta_numel(odm) > 64) goto fail;
     m->out_down_len = (int)meta_numel(odm);
     float *odb = load_tensor_f32(f, "encoder.downsample_output.bias", (size_t)m->out_down_len);
     if (!odb) goto fail;
@@ -753,9 +826,11 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
 
     /* Decoder embedding */
     tzf_meta *det = find_tensor(f, "decoder.embedding.weight");
-    if (!det || det->ndim < 2) goto fail;
+    if (!det || det->ndim < 2 || det->dims[0] == 0 || det->dims[0] > (uint32_t)INT32_MAX) goto fail;
     int dvocab = (int)det->dims[0];
-    int dec_dim = (int)(meta_numel(det) / dvocab);
+    if (dvocab < 1 || meta_numel(det) % (size_t)dvocab != 0) goto fail;
+    int dec_dim = (int)(meta_numel(det) / (size_t)dvocab);
+    if (dec_dim < 4 || (dec_dim % 4) != 0) goto fail;
     m->dec_dim = dec_dim;
     m->dec_emb.vocab = dvocab;
     m->dec_emb.dim = dec_dim;
@@ -815,9 +890,16 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
     /* Per-language sliced joiner output linear */
     {
         tzf_meta *jt = find_tensor(f, "joiner.output_linear.weight");
-        if (!jt) goto fail;
+        if (!jt || jt->ndim < 1 || jt->dims[0] == 0 || jt->dims[0] > (uint32_t)INT32_MAX) {
+            tv_set_err(err, err_len, "model file: empty or invalid vocabulary");
+            goto fail;
+        }
         int vocab = (int)jt->dims[0];
-        if (vocab < shared + n_langs * lang_size) goto fail;
+        int32_t vocab_need = shared + n_langs * lang_size;
+        if (vocab < 1 || vocab_need < 1 || vocab < vocab_need || vocab > dvocab) {
+            tv_set_err(err, err_len, "model file: empty or invalid vocabulary");
+            goto fail;
+        }
         float *jb = load_tensor_f32(f, "joiner.output_linear.bias", (size_t)vocab);
         if (!jb) goto fail;
 
@@ -871,6 +953,11 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
                 if (!forbidden) ids[keep++] = id;
             }
             ni = keep;
+            if (ni < 1) {
+                free(ids);
+                tv_set_err(err, err_len, "model file: empty or invalid vocabulary");
+                goto fail;
+            }
             m->joiner.out_ids[k] = ids;
             m->joiner.out_len[k] = ni;
             tv_linear *ol = &m->joiner.out[k];
@@ -931,7 +1018,7 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
 
 fail:
     if (err && err_len > 0 && err[0] == '\0') {
-        tv_set_err(err, err_len, "model file: missing or invalid tensor shape");
+        tv_set_err(err, err_len, "model file: missing or invalid Zipformer config or tensor shape");
     }
     tinyasr_free(m);
     return NULL;

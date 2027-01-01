@@ -220,11 +220,159 @@ static void test_api_null_safety(void) {
     printf("[PASS] API null-safety & error handling\n");
 }
 
+typedef struct {
+    uint8_t *p;
+    size_t n;
+    size_t cap;
+} tzf_buf;
+
+static void tzf_buf_grow(tzf_buf *b, size_t add) {
+    if (b->n + add <= b->cap) return;
+    size_t cap = b->cap ? b->cap : 256;
+    while (cap < b->n + add) cap *= 2;
+    uint8_t *p = (uint8_t *)realloc(b->p, cap);
+    assert(p);
+    b->p = p;
+    b->cap = cap;
+}
+
+static void tzf_put(tzf_buf *b, const void *src, size_t n) {
+    tzf_buf_grow(b, n);
+    memcpy(b->p + b->n, src, n);
+    b->n += n;
+}
+
+static void tzf_u8(tzf_buf *b, uint8_t v) { tzf_put(b, &v, 1); }
+static void tzf_u16(tzf_buf *b, uint16_t v) {
+    uint8_t d[2] = { (uint8_t)v, (uint8_t)(v >> 8) };
+    tzf_put(b, d, 2);
+}
+static void tzf_u32(tzf_buf *b, uint32_t v) {
+    uint8_t d[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
+    tzf_put(b, d, 4);
+}
+static void tzf_i32(tzf_buf *b, int32_t v) { tzf_u32(b, (uint32_t)v); }
+static void tzf_str(tzf_buf *b, const char *s) {
+    size_t n = strlen(s);
+    assert(n <= 65535);
+    tzf_u16(b, (uint16_t)n);
+    tzf_put(b, s, n);
+}
+static void tzf_align4(tzf_buf *b) {
+    while (b->n & 3) tzf_u8(b, 0);
+}
+
+static void tzf_cfg(tzf_buf *b, const char *key, int32_t val) {
+    tzf_str(b, key);
+    tzf_i32(b, val);
+}
+
+static void tzf_write_valid_cfg(tzf_buf *b, int32_t chunk, int32_t ds, int32_t shared, int32_t lang_size) {
+    tzf_put(b, "TZF1", 4);
+    tzf_u32(b, 15);
+    tzf_cfg(b, "n_stacks", 1);
+    tzf_cfg(b, "pos_dim", 48);
+    tzf_cfg(b, "left_context", 128);
+    tzf_cfg(b, "chunk", chunk);
+    tzf_cfg(b, "context", 2);
+    tzf_cfg(b, "n_langs", 1);
+    tzf_cfg(b, "shared", shared);
+    tzf_cfg(b, "lang_size", lang_size);
+    tzf_cfg(b, "encoder_dim.0", 192);
+    tzf_cfg(b, "num_encoder_layers.0", 2);
+    tzf_cfg(b, "downsampling_factor.0", ds);
+    tzf_cfg(b, "num_heads.0", 4);
+    tzf_cfg(b, "query_head_dim.0", 32);
+    tzf_cfg(b, "pos_head_dim.0", 4);
+    tzf_cfg(b, "cnn_module_kernel.0", 31);
+}
+
+static tinyasr_models *tzf_load_buf(const tzf_buf *b, char *err, size_t err_len) {
+    return tinyasr_load(b->p, b->n, NULL, 0, err, err_len);
+}
+
+static void expect_reject(const tzf_buf *b, const char *label) {
+    char err[160] = {0};
+    tinyasr_models *m = tzf_load_buf(b, err, sizeof(err));
+    if (m) {
+        tinyasr_free(m);
+        fprintf(stderr, "expected reject for %s\n", label);
+        abort();
+    }
+    assert(err[0] != '\0');
+    printf("[PASS] reject %s (%s)\n", label, err);
+}
+
+static void test_malformed_tzf_models(void) {
+    /* Overflowing f32 dims: 65536^4 wraps size_t to 0 and used to skip bounds checks. */
+    {
+        tzf_buf b = {0};
+        tzf_put(&b, "TZF1", 4);
+        tzf_u32(&b, 0);
+        tzf_u32(&b, 1);
+        tzf_str(&b, "overflow");
+        tzf_u8(&b, 0);
+        tzf_u8(&b, 4);
+        tzf_u32(&b, 65536);
+        tzf_u32(&b, 65536);
+        tzf_u32(&b, 65536);
+        tzf_u32(&b, 65536);
+        tzf_align4(&b);
+        tzf_u32(&b, 0);
+        expect_reject(&b, "overflowing tensor dims");
+        free(b.p);
+    }
+
+    /* Empty output vocabulary: shared and lang_size both zero. */
+    {
+        tzf_buf b = {0};
+        tzf_write_valid_cfg(&b, 16, 1, 0, 0);
+        tzf_u32(&b, 0);
+        tzf_u32(&b, 1);
+        tzf_str(&b, "<blk>");
+        expect_reject(&b, "empty vocabulary");
+        free(b.p);
+    }
+
+    /* Empty piece table. */
+    {
+        tzf_buf b = {0};
+        tzf_write_valid_cfg(&b, 16, 1, 32, 1024);
+        tzf_u32(&b, 0);
+        tzf_u32(&b, 0);
+        expect_reject(&b, "empty piece table");
+        free(b.p);
+    }
+
+    /* Zero chunk size used to hang streaming with a zero step. */
+    {
+        tzf_buf b = {0};
+        tzf_write_valid_cfg(&b, 0, 1, 32, 1024);
+        tzf_u32(&b, 0);
+        tzf_u32(&b, 1);
+        tzf_str(&b, "<blk>");
+        expect_reject(&b, "zero chunk size");
+        free(b.p);
+    }
+
+    /* Zero downsampling factor used to divide by zero while building stream state. */
+    {
+        tzf_buf b = {0};
+        tzf_write_valid_cfg(&b, 16, 0, 32, 1024);
+        tzf_u32(&b, 0);
+        tzf_u32(&b, 1);
+        tzf_str(&b, "<blk>");
+        expect_reject(&b, "zero downsampling factor");
+        free(b.p);
+    }
+}
+
 int main(void) {
     test_i4g64_accuracy();
     test_extra_kernels();
     test_fbank_and_vad();
     test_api_null_safety();
+    test_malformed_tzf_models();
     printf("ALL UNIT TESTS PASSED.\n");
     return 0;
 }
