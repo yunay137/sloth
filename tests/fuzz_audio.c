@@ -9,7 +9,8 @@
 static tinyasr_models *g_model;
 
 int LLVMFuzzerInitialize(int *argc, char ***argv) {
-    (void)argc; (void)argv;
+    (void)argc;
+    (void)argv;
     char err[256] = {0};
     g_model = tinyasr_load_file("models/hi-mr-ur.tzf", NULL, err, sizeof err);
     if (!g_model) g_model = tinyasr_load_file("models/en-es-it-pt.tzf", NULL, err, sizeof err);

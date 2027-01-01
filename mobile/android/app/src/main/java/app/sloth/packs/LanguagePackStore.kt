@@ -106,7 +106,13 @@ class LanguagePackStore(
         val id = UUID.randomUUID().toString()
         val destName = "$id.tzf"
         val dest = File(dir, destName)
-        tmp.copyTo(dest, overwrite = true)
+        val staging = File(dir, "$destName.part")
+        tmp.copyTo(staging, overwrite = true)
+        if (dest.exists()) dest.delete()
+        if (!staging.renameTo(dest)) {
+            staging.copyTo(dest, overwrite = true)
+            staging.delete()
+        }
         val pack = InstalledLanguagePack(id, name, destName, languages)
         val packs = list().toMutableList()
         packs.removeAll { it.name == name }

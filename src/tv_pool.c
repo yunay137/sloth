@@ -1,11 +1,11 @@
 #if defined(__ANDROID__) && !defined(_GNU_SOURCE)
-  #define _GNU_SOURCE
+#define _GNU_SOURCE
 #endif
 #include "tv_internal.h"
 #include <pthread.h>
 #if defined(__ANDROID__)
-  #include <sched.h>
-  #include <unistd.h>
+#include <sched.h>
+#include <unistd.h>
 #endif
 
 static inline void cpu_relax(void) {
@@ -56,7 +56,10 @@ static inline int pool_spin_iters(const tv_pool *p) {
 
 #if defined(__ANDROID__)
 static int tv_android_prime_cpus(int *out_cpus, int max_n) {
-    struct { int cpu; long freq; } list[64];
+    struct {
+        int cpu;
+        long freq;
+    } list[64];
     int n_cpus = 0;
     long online = sysconf(_SC_NPROCESSORS_CONF);
     if (online <= 0) online = 8;
@@ -77,9 +80,12 @@ static int tv_android_prime_cpus(int *out_cpus, int max_n) {
     for (int i = 0; i < n_cpus; i++) {
         for (int j = i + 1; j < n_cpus; j++) {
             if (list[j].freq > list[i].freq) {
-                int tc = list[i].cpu; long tf = list[i].freq;
-                list[i].cpu = list[j].cpu; list[i].freq = list[j].freq;
-                list[j].cpu = tc; list[j].freq = tf;
+                int tc = list[i].cpu;
+                long tf = list[i].freq;
+                list[i].cpu = list[j].cpu;
+                list[i].freq = list[j].freq;
+                list[j].cpu = tc;
+                list[j].freq = tf;
             }
         }
     }
@@ -217,9 +223,7 @@ int tv_pool_get_power_mode(const tv_pool *p) {
     return __atomic_load_n(&p->power_mode, __ATOMIC_RELAXED);
 }
 
-uint32_t tv_pool_threads(const tv_pool *p) {
-    return p ? p->n_total : 1;
-}
+uint32_t tv_pool_threads(const tv_pool *p) { return p ? p->n_total : 1; }
 
 static void start_workers_if_needed(tv_pool *p) {
     if (p->user_fn || p->n_total <= 1 || p->threads) return;

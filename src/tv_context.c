@@ -31,16 +31,29 @@ static int utf8_next(const char *s, size_t *i, uint32_t *cp) {
     const unsigned char *u = (const unsigned char *)s;
     if (!u[*i]) return 0;
     unsigned char c = u[*i];
-    if (c < 0x80) { *cp = c; *i += 1; return 1; }
-    if ((c & 0xe0) == 0xc0 && u[*i + 1]) { *cp = ((c & 0x1f) << 6) | (u[*i + 1] & 0x3f); *i += 2; return 1; }
+    if (c < 0x80) {
+        *cp = c;
+        *i += 1;
+        return 1;
+    }
+    if ((c & 0xe0) == 0xc0 && u[*i + 1]) {
+        *cp = ((c & 0x1f) << 6) | (u[*i + 1] & 0x3f);
+        *i += 2;
+        return 1;
+    }
     if ((c & 0xf0) == 0xe0 && u[*i + 1] && u[*i + 2]) {
-        *cp = ((c & 0x0f) << 12) | ((u[*i + 1] & 0x3f) << 6) | (u[*i + 2] & 0x3f); *i += 3; return 1;
+        *cp = ((c & 0x0f) << 12) | ((u[*i + 1] & 0x3f) << 6) | (u[*i + 2] & 0x3f);
+        *i += 3;
+        return 1;
     }
     if ((c & 0xf8) == 0xf0 && u[*i + 1] && u[*i + 2] && u[*i + 3]) {
         *cp = ((c & 0x07) << 18) | ((u[*i + 1] & 0x3f) << 12) | ((u[*i + 2] & 0x3f) << 6) | (u[*i + 3] & 0x3f);
-        *i += 4; return 1;
+        *i += 4;
+        return 1;
     }
-    *cp = c; *i += 1; return 1;
+    *cp = c;
+    *i += 1;
+    return 1;
 }
 
 static int piece_allowed(const tinyasr_models *m, int lang, uint32_t id) {
@@ -49,7 +62,8 @@ static int piece_allowed(const tinyasr_models *m, int lang, uint32_t id) {
     if (!p || !p[0] || p[0] == '<') return 0;
     int n = m->joiner.out_len[lang];
     const uint32_t *ids = m->joiner.out_ids[lang];
-    for (int i = 0; i < n; i++) if (ids[i] == id) return 1;
+    for (int i = 0; i < n; i++)
+        if (ids[i] == id) return 1;
     return 0;
 }
 
@@ -104,15 +118,23 @@ static int encode_word_ix(const tv_piece_index *ix, const char *word, uint32_t *
     char buf[160];
     size_t wl = strlen(word);
     if (wl == 0 || wl > 140) return 0;
-    buf[0] = (char)0xe2; buf[1] = (char)0x96; buf[2] = (char)0x81;
+    buf[0] = (char)0xe2;
+    buf[1] = (char)0x96;
+    buf[2] = (char)0x81;
     memcpy(buf + 3, word, wl + 1);
     int n = (int)strlen(buf);
     int *cnt = (int *)tv_malloc((size_t)(n + 1) * sizeof(int));
     int *sum = (int *)tv_malloc((size_t)(n + 1) * sizeof(int));
     int *prev = (int *)tv_malloc((size_t)(n + 1) * sizeof(int));
     int *pid = (int *)tv_malloc((size_t)(n + 1) * sizeof(int));
-    for (int i = 0; i <= n; i++) { cnt[i] = 1 << 20; sum[i] = 1 << 20; prev[i] = -1; pid[i] = 0; }
-    cnt[0] = 0; sum[0] = 0;
+    for (int i = 0; i <= n; i++) {
+        cnt[i] = 1 << 20;
+        sum[i] = 1 << 20;
+        prev[i] = -1;
+        pid[i] = 0;
+    }
+    cnt[0] = 0;
+    sum[0] = 0;
     for (int pos = 0; pos < n; pos++) {
         if (cnt[pos] >= (1 << 20)) continue;
         unsigned char b = (unsigned char)buf[pos];
@@ -124,7 +146,10 @@ static int encode_word_ix(const tv_piece_index *ix, const char *word, uint32_t *
             int ncnt = cnt[pos] + 1;
             int nsum = sum[pos] + (int)pr->id;
             if (ncnt < cnt[next] || (ncnt == cnt[next] && nsum < sum[next])) {
-                cnt[next] = ncnt; sum[next] = nsum; prev[next] = pos; pid[next] = (int)pr->id;
+                cnt[next] = ncnt;
+                sum[next] = nsum;
+                prev[next] = pos;
+                pid[next] = (int)pr->id;
             }
         }
     }
@@ -140,7 +165,10 @@ static int encode_word_ix(const tv_piece_index *ix, const char *word, uint32_t *
         ntok = k;
         for (int i = 0; i < k; i++) out[i] = tmp[k - 1 - i];
     }
-    free(cnt); free(sum); free(prev); free(pid);
+    free(cnt);
+    free(sum);
+    free(prev);
+    free(pid);
     return ntok;
 }
 
@@ -175,11 +203,13 @@ static void node_add_edge(tv_ctx_node *n, uint32_t tok, uint16_t next) {
 }
 
 static int find_edge(const tv_ctx_node *n, uint32_t tok) {
-    for (int i = 0; i < n->n_edges; i++) if (n->edges[i].tok == tok) return n->edges[i].next;
+    for (int i = 0; i < n->n_edges; i++)
+        if (n->edges[i].tok == tok) return n->edges[i].next;
     return -1;
 }
 
-static tv_ctx_graph *graph_from_seqs(uint32_t seqs[][16], int nseq, int seqlen[], float scores[], int vocab, float score) {
+static tv_ctx_graph *graph_from_seqs(uint32_t seqs[][16], int nseq, int seqlen[], float scores[], int vocab,
+                                     float score) {
     tv_ctx_graph *g = (tv_ctx_graph *)tv_calloc(1, sizeof(*g));
     g->vocab = vocab > 0 ? vocab : 1;
     g->nodes = (tv_ctx_node *)tv_calloc(256, sizeof(tv_ctx_node));
@@ -225,8 +255,12 @@ static tv_ctx_graph *graph_from_seqs(uint32_t seqs[][16], int nseq, int seqlen[]
         int c = g->nodes[0].edges[e].next;
         g->nodes[c].fail = 0;
         float cs = g->nodes[c].score > 0.0f ? g->nodes[c].score : score;
-        if (is_end[c]) { g->nodes[c].output = cs; g->nodes[c].pending = 0; }
-        else { g->nodes[c].pending = cs; }
+        if (is_end[c]) {
+            g->nodes[c].output = cs;
+            g->nodes[c].pending = 0;
+        } else {
+            g->nodes[c].pending = cs;
+        }
         q[qt++] = c;
     }
     while (qh < qt) {
@@ -236,8 +270,10 @@ static tv_ctx_graph *graph_from_seqs(uint32_t seqs[][16], int nseq, int seqlen[]
             uint32_t tok = g->nodes[u].edges[e].tok;
             int c = g->nodes[u].edges[e].next;
             float cs = g->nodes[c].score > 0.0f ? g->nodes[c].score : score;
-            if (is_end[c]) { g->nodes[c].output = up + cs; g->nodes[c].pending = 0; }
-            else g->nodes[c].pending = up + cs;
+            if (is_end[c]) {
+                g->nodes[c].output = up + cs;
+                g->nodes[c].pending = 0;
+            } else g->nodes[c].pending = up + cs;
             int f = g->nodes[u].fail;
             int ft = -1;
             while (f != 0 && (ft = find_edge(&g->nodes[f], tok)) < 0) f = g->nodes[f].fail;
@@ -264,13 +300,12 @@ static int char_len_approx(const char *s) {
     return n;
 }
 
-tv_ctx_graph *tv_ctx_from_sources(const tinyasr_models *m, int lang,
-                                  const char *title, const char *description,
+tv_ctx_graph *tv_ctx_from_sources(const tinyasr_models *m, int lang, const char *title, const char *description,
                                   const char *caption, float score) {
     if (!m || lang < 0 || lang >= m->n_langs) return NULL;
     if (score <= 0.0f || !isfinite(score)) score = TV_CTX_DEFAULT_SCORE;
-    const char *srcs[3] = { title, description, caption };
-    float wts[3] = { 2.0f, 1.0f, 1.0f };
+    const char *srcs[3] = {title, description, caption};
+    float wts[3] = {2.0f, 1.0f, 1.0f};
     char phrases[TV_CTX_MAX_PHRASES][96];
     int np = 0;
     tv_piece_index ix;
@@ -295,21 +330,33 @@ tv_ctx_graph *tv_ctx_from_sources(const tinyasr_models *m, int lang,
             }
         }
     }
-    if (np == 0) { piece_index_free(&ix); return NULL; }
+    if (np == 0) {
+        piece_index_free(&ix);
+        return NULL;
+    }
     uint32_t seqs[TV_CTX_MAX_PHRASES * 2][16];
     int seqlen[TV_CTX_MAX_PHRASES * 2];
     float scores[TV_CTX_MAX_PHRASES * 2];
     int ns = 0;
     for (int i = 0; i < np; i++) {
         int k = encode_phrase(&ix, phrases[i], seqs[ns], 16);
-        if (k >= 1 && k <= 12) { seqlen[ns] = k; scores[ns] = score; ns++; }
+        if (k >= 1 && k <= 12) {
+            seqlen[ns] = k;
+            scores[ns] = score;
+            ns++;
+        }
         /* lowercase ASCII variant */
         char low[96];
         snprintf(low, sizeof(low), "%s", phrases[i]);
-        for (char *q = low; *q; q++) if (*q >= 'A' && *q <= 'Z') *q = (char)(*q - 'A' + 'a');
+        for (char *q = low; *q; q++)
+            if (*q >= 'A' && *q <= 'Z') *q = (char)(*q - 'A' + 'a');
         if (strcmp(low, phrases[i]) != 0) {
             k = encode_phrase(&ix, low, seqs[ns], 16);
-            if (k >= 1 && k <= 12) { seqlen[ns] = k; scores[ns] = score; ns++; }
+            if (k >= 1 && k <= 12) {
+                seqlen[ns] = k;
+                scores[ns] = score;
+                ns++;
+            }
         }
     }
     piece_index_free(&ix);
@@ -318,18 +365,19 @@ tv_ctx_graph *tv_ctx_from_sources(const tinyasr_models *m, int lang,
     return graph_from_seqs(seqs, ns, seqlen, scores, vocab, score);
 }
 
-tv_ctx_graph *tv_ctx_from_phrase_list(const tinyasr_models *m, int lang,
-                                      const char **phrases, const float *boosts, int n,
-                                      float default_score) {
+tv_ctx_graph *tv_ctx_from_phrase_list(const tinyasr_models *m, int lang, const char **phrases, const float *boosts,
+                                      int n, float default_score) {
     if (!m || !phrases || n <= 0 || lang < 0 || lang >= m->n_langs) return NULL;
     if (default_score <= 0.0f || !isfinite(default_score)) default_score = TV_CTX_DEFAULT_SCORE;
-    uint32_t (*seqs)[16] = (uint32_t (*)[16])tv_calloc((size_t)TV_CTX_MAX_SEQ, sizeof(*seqs));
+    uint32_t(*seqs)[16] = (uint32_t(*)[16])tv_calloc((size_t)TV_CTX_MAX_SEQ, sizeof(*seqs));
     int *seqlen = (int *)tv_calloc((size_t)TV_CTX_MAX_SEQ, sizeof(int));
     float *scores = (float *)tv_calloc((size_t)TV_CTX_MAX_SEQ, sizeof(float));
     int ns = 0;
     tv_piece_index ix;
     if (!piece_index_build(&ix, m, lang)) {
-        free(seqs); free(seqlen); free(scores);
+        free(seqs);
+        free(seqlen);
+        free(scores);
         return NULL;
     }
     for (int i = 0; i < n && ns < TV_CTX_MAX_SEQ; i++) {
@@ -337,8 +385,9 @@ tv_ctx_graph *tv_ctx_from_phrase_list(const tinyasr_models *m, int lang,
         float sc = (boosts && boosts[i] > 0.0f) ? boosts[i] : default_score;
         char low[128];
         snprintf(low, sizeof low, "%s", phrases[i]);
-        for (char *q = low; *q; q++) if (*q >= 'A' && *q <= 'Z') *q = (char)(*q - 'A' + 'a');
-        const char *forms[2] = { phrases[i], low };
+        for (char *q = low; *q; q++)
+            if (*q >= 'A' && *q <= 'Z') *q = (char)(*q - 'A' + 'a');
+        const char *forms[2] = {phrases[i], low};
         int nf = strcmp(phrases[i], low) == 0 ? 1 : 2;
         for (int f = 0; f < nf && ns < TV_CTX_MAX_SEQ; f++) {
             int k = encode_phrase(&ix, forms[f], seqs[ns], 16);
@@ -352,7 +401,9 @@ tv_ctx_graph *tv_ctx_from_phrase_list(const tinyasr_models *m, int lang,
     tv_ctx_graph *g = NULL;
     if (ns > 0) g = graph_from_seqs(seqs, ns, seqlen, scores, m->n_pieces, default_score);
     piece_index_free(&ix);
-    free(seqs); free(seqlen); free(scores);
+    free(seqs);
+    free(seqlen);
+    free(scores);
     return g;
 }
 
@@ -380,9 +431,15 @@ uint16_t tv_ctx_step(const tv_ctx_graph *g, uint16_t state, uint32_t token_id, f
     for (;;) {
         next = find_edge(&g->nodes[cur], token_id);
         if (next >= 0) break;
-        if (cur == 0) { next = (token_id < (uint32_t)g->vocab) ? g->root[token_id] : 0; break; }
+        if (cur == 0) {
+            next = (token_id < (uint32_t)g->vocab) ? g->root[token_id] : 0;
+            break;
+        }
         cur = g->nodes[cur].fail;
-        if (cur == 0) { next = (token_id < (uint32_t)g->vocab) ? g->root[token_id] : 0; break; }
+        if (cur == 0) {
+            next = (token_id < (uint32_t)g->vocab) ? g->root[token_id] : 0;
+            break;
+        }
     }
     if (next <= 0) {
         if (delta) *delta = -prev_pending;

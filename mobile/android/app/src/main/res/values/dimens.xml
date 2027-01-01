@@ -1,5 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <dimen name="sloth_space_xxs">4dp</dimen>
+    <dimen name="sloth_space_xs">8dp</dimen>
+    <dimen name="sloth_space_sm">12dp</dimen>
+    <dimen name="sloth_space_md">16dp</dimen>
+    <dimen name="sloth_space_lg">24dp</dimen>
+    <dimen name="sloth_space_xl">32dp</dimen>
+    <dimen name="sloth_space_xxl">40dp</dimen>
+    <dimen name="sloth_space_xxxl">48dp</dimen>
+
+    <dimen name="sloth_radius_xs">8dp</dimen>
+    <dimen name="sloth_radius_sm">12dp</dimen>
+    <dimen name="sloth_radius_md">16dp</dimen>
+    <dimen name="sloth_radius_lg">24dp</dimen>
+    <dimen name="sloth_radius_xl">28dp</dimen>
+    <dimen name="sloth_radius_bubble">32dp</dimen>
+    <dimen name="sloth_radius_full">999dp</dimen>
+
+    <dimen name="sloth_bubble_size">64dp</dimen>
+    <dimen name="sloth_bubble_size_expanded">88dp</dimen>
+    <dimen name="sloth_creature_size">48dp</dimen>
+    <dimen name="sloth_touch_min">48dp</dimen>
+    <dimen name="sloth_icon">24dp</dimen>
+
+    <integer name="sloth_motion_bubble_appear_ms">220</integer>
+    <integer name="sloth_motion_bubble_expand_ms">280</integer>
+    <integer name="sloth_motion_bubble_dismiss_ms">180</integer>
+    <integer name="sloth_motion_creature_step_ms">90</integer>
+    <integer name="sloth_motion_tool_frame_ms">80</integer>
+    <integer name="sloth_motion_star_fade_ms">80</integer>
+    <integer name="sloth_motion_listen_pulse_ms">90</integer>
+
     <dimen name="space_s">8dp</dimen>
     <dimen name="space_m">16dp</dimen>
     <dimen name="space_l">24dp</dimen>

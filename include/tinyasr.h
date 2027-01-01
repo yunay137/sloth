@@ -25,25 +25,16 @@ uint32_t tinyasr_version(void);
 const char *tinyvoice_backend_name(void);
 
 /* Runtime processor & SIMD capability detection for automatic device adaptation. */
-#define TV_SIMD_NEON    (1u << 0)
+#define TV_SIMD_NEON (1u << 0)
 #define TV_SIMD_DOTPROD (1u << 1)
-#define TV_SIMD_FP16    (1u << 2)
-#define TV_SIMD_I8MM    (1u << 3)
-#define TV_SIMD_AVX2    (1u << 4)
-#define TV_SIMD_FMA     (1u << 5)
+#define TV_SIMD_FP16 (1u << 2)
+#define TV_SIMD_I8MM (1u << 3)
+#define TV_SIMD_AVX2 (1u << 4)
+#define TV_SIMD_FMA (1u << 5)
 
-typedef enum {
-    TV_TIER_ULTRA_LOW = 0,
-    TV_TIER_LOW       = 1,
-    TV_TIER_MID       = 2,
-    TV_TIER_HIGH      = 3
-} tinyvoice_device_tier;
+typedef enum { TV_TIER_ULTRA_LOW = 0, TV_TIER_LOW = 1, TV_TIER_MID = 2, TV_TIER_HIGH = 3 } tinyvoice_device_tier;
 
-typedef enum {
-    TV_POWER_PERFORMANCE   = 0,
-    TV_POWER_BALANCED      = 1,
-    TV_POWER_BATTERY_SAVER = 2
-} tinyvoice_power_mode;
+typedef enum { TV_POWER_PERFORMANCE = 0, TV_POWER_BALANCED = 1, TV_POWER_BATTERY_SAVER = 2 } tinyvoice_power_mode;
 
 typedef struct {
     uint32_t cpu_cores;
@@ -136,8 +127,7 @@ int tinyvoice_vocab_load_mem(tinyvoice_vocab *v, const char *text, size_t len, c
 const char *tinyvoice_vocab_version(const tinyvoice_vocab *v);
 const char *tinyvoice_vocab_pack_id(const tinyvoice_vocab *v);
 /* User dictionary entry. lang NULL or "*" applies to every language. */
-int tinyvoice_vocab_add(tinyvoice_vocab *v, const char *lang, const char *spoken,
-                        const char *output, float boost);
+int tinyvoice_vocab_add(tinyvoice_vocab *v, const char *lang, const char *spoken, const char *output, float boost);
 /* On-device personal names. The engine never writes these to disk and never
  * sends them anywhere. Call only after the user has granted contact access.
  * Passing a display name boosts the full name and each token of 3+ characters. */

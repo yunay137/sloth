@@ -3,9 +3,7 @@
 #if (defined(__aarch64__) || defined(_M_ARM64)) && defined(__ARM_FEATURE_DOTPROD)
 #include <arm_neon.h>
 
-int tv_compiled_dotprod_available(void) {
-    return 1;
-}
+int tv_compiled_dotprod_available(void) { return 1; }
 
 int32_t tv_dot_i4g64_neon_dotprod(const uint8_t *wp, const int8_t *xq, int32_t xsum) {
     const uint8x16_t mask = vdupq_n_u8(0x0f);
@@ -27,16 +25,8 @@ int32_t tv_dot_i4g64_neon_dotprod(const uint8_t *wp, const int8_t *xq, int32_t x
     return vaddvq_s32(acc) - 8 * xsum;
 }
 
-void tv_linear_i4g64_neon_dotprod(
-    const tv_linear *l,
-    const int8_t *xq,
-    const float *xs,
-    const int32_t *xsum,
-    float *y,
-    int m,
-    int n0,
-    int n1
-) {
+void tv_linear_i4g64_neon_dotprod(const tv_linear *l, const int8_t *xq, const float *xs, const int32_t *xsum, float *y,
+                                  int m, int n0, int n1) {
     int ng = l->n_groups;
     int k_pad = l->k_pad;
     int rows = l->rows;
@@ -95,9 +85,9 @@ void tv_linear_i4g64_neon_dotprod(
                 a3 = vdotq_s32(a3, wo1, vld1q_s8(q3 + off + 48));
 
                 int32x4_t d4 = vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3));
-                int32x4_t zv = { z0[gg], z1[gg], z2[gg], z3[gg] };
+                int32x4_t zv = {z0[gg], z1[gg], z2[gg], z3[gg]};
                 float32x4_t df = vcvtq_f32_s32(vmlsq_n_s32(d4, zv, 8));
-                float32x4_t sv = { s0[gg], s1[gg], s2[gg], s3[gg] };
+                float32x4_t sv = {s0[gg], s1[gg], s2[gg], s3[gg]};
                 acc = vfmaq_f32(acc, df, vmulq_n_f32(sv, ws[gg]));
             }
             y0[r] = vgetq_lane_f32(acc, 0);
@@ -134,17 +124,25 @@ void tv_linear_i4g64_neon_dotprod(
                 uint8x16_t r1a = vld1q_u8(w1 + gg * 32), r1b = vld1q_u8(w1 + gg * 32 + 16);
                 uint8x16_t r2a = vld1q_u8(w2 + gg * 32), r2b = vld1q_u8(w2 + gg * 32 + 16);
                 uint8x16_t r3a = vld1q_u8(w3 + gg * 32), r3b = vld1q_u8(w3 + gg * 32 + 16);
-                a0 = vdotq_s32(vdotq_s32(a0, vreinterpretq_s8_u8(vandq_u8(r0a, mask)), xe0), vreinterpretq_s8_u8(vshrq_n_u8(r0a, 4)), xo0);
-                a0 = vdotq_s32(vdotq_s32(a0, vreinterpretq_s8_u8(vandq_u8(r0b, mask)), xe1), vreinterpretq_s8_u8(vshrq_n_u8(r0b, 4)), xo1);
-                a1 = vdotq_s32(vdotq_s32(a1, vreinterpretq_s8_u8(vandq_u8(r1a, mask)), xe0), vreinterpretq_s8_u8(vshrq_n_u8(r1a, 4)), xo0);
-                a1 = vdotq_s32(vdotq_s32(a1, vreinterpretq_s8_u8(vandq_u8(r1b, mask)), xe1), vreinterpretq_s8_u8(vshrq_n_u8(r1b, 4)), xo1);
-                a2 = vdotq_s32(vdotq_s32(a2, vreinterpretq_s8_u8(vandq_u8(r2a, mask)), xe0), vreinterpretq_s8_u8(vshrq_n_u8(r2a, 4)), xo0);
-                a2 = vdotq_s32(vdotq_s32(a2, vreinterpretq_s8_u8(vandq_u8(r2b, mask)), xe1), vreinterpretq_s8_u8(vshrq_n_u8(r2b, 4)), xo1);
-                a3 = vdotq_s32(vdotq_s32(a3, vreinterpretq_s8_u8(vandq_u8(r3a, mask)), xe0), vreinterpretq_s8_u8(vshrq_n_u8(r3a, 4)), xo0);
-                a3 = vdotq_s32(vdotq_s32(a3, vreinterpretq_s8_u8(vandq_u8(r3b, mask)), xe1), vreinterpretq_s8_u8(vshrq_n_u8(r3b, 4)), xo1);
+                a0 = vdotq_s32(vdotq_s32(a0, vreinterpretq_s8_u8(vandq_u8(r0a, mask)), xe0),
+                               vreinterpretq_s8_u8(vshrq_n_u8(r0a, 4)), xo0);
+                a0 = vdotq_s32(vdotq_s32(a0, vreinterpretq_s8_u8(vandq_u8(r0b, mask)), xe1),
+                               vreinterpretq_s8_u8(vshrq_n_u8(r0b, 4)), xo1);
+                a1 = vdotq_s32(vdotq_s32(a1, vreinterpretq_s8_u8(vandq_u8(r1a, mask)), xe0),
+                               vreinterpretq_s8_u8(vshrq_n_u8(r1a, 4)), xo0);
+                a1 = vdotq_s32(vdotq_s32(a1, vreinterpretq_s8_u8(vandq_u8(r1b, mask)), xe1),
+                               vreinterpretq_s8_u8(vshrq_n_u8(r1b, 4)), xo1);
+                a2 = vdotq_s32(vdotq_s32(a2, vreinterpretq_s8_u8(vandq_u8(r2a, mask)), xe0),
+                               vreinterpretq_s8_u8(vshrq_n_u8(r2a, 4)), xo0);
+                a2 = vdotq_s32(vdotq_s32(a2, vreinterpretq_s8_u8(vandq_u8(r2b, mask)), xe1),
+                               vreinterpretq_s8_u8(vshrq_n_u8(r2b, 4)), xo1);
+                a3 = vdotq_s32(vdotq_s32(a3, vreinterpretq_s8_u8(vandq_u8(r3a, mask)), xe0),
+                               vreinterpretq_s8_u8(vshrq_n_u8(r3a, 4)), xo0);
+                a3 = vdotq_s32(vdotq_s32(a3, vreinterpretq_s8_u8(vandq_u8(r3b, mask)), xe1),
+                               vreinterpretq_s8_u8(vshrq_n_u8(r3b, 4)), xo1);
                 int32x4_t d4 = vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3));
                 float32x4_t dv = vcvtq_f32_s32(vsubq_s32(d4, vdupq_n_s32(8 * zi[gg])));
-                float32x4_t wsv = { ws0[gg], ws1[gg], ws2[gg], ws3[gg] };
+                float32x4_t wsv = {ws0[gg], ws1[gg], ws2[gg], ws3[gg]};
                 acc = vfmaq_f32(acc, dv, vmulq_n_f32(wsv, si[gg]));
             }
             vst1q_f32(yi + r, acc);
@@ -163,26 +161,25 @@ void tv_linear_i4g64_neon_dotprod(
 
 #else
 
-int tv_compiled_dotprod_available(void) {
-    return 0;
-}
+int tv_compiled_dotprod_available(void) { return 0; }
 
 int32_t tv_dot_i4g64_neon_dotprod(const uint8_t *wp, const int8_t *xq, int32_t xsum) {
-    (void)wp; (void)xq; (void)xsum;
+    (void)wp;
+    (void)xq;
+    (void)xsum;
     return 0;
 }
 
-void tv_linear_i4g64_neon_dotprod(
-    const tv_linear *l,
-    const int8_t *xq,
-    const float *xs,
-    const int32_t *xsum,
-    float *y,
-    int m,
-    int n0,
-    int n1
-) {
-    (void)l; (void)xq; (void)xs; (void)xsum; (void)y; (void)m; (void)n0; (void)n1;
+void tv_linear_i4g64_neon_dotprod(const tv_linear *l, const int8_t *xq, const float *xs, const int32_t *xsum, float *y,
+                                  int m, int n0, int n1) {
+    (void)l;
+    (void)xq;
+    (void)xs;
+    (void)xsum;
+    (void)y;
+    (void)m;
+    (void)n0;
+    (void)n1;
 }
 
 #endif

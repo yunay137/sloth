@@ -1,39 +1,39 @@
 #include "tv_internal.h"
 #ifdef _WIN32
-  #ifndef WIN32_LEAN_AND_MEAN
-    #define WIN32_LEAN_AND_MEAN
-  #endif
-  #include <windows.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #else
-  #include <unistd.h>
+#include <unistd.h>
 #endif
 
 #if defined(__linux__) && (defined(__aarch64__) || defined(__arm__))
-  #include <sys/auxv.h>
-  #if defined(__aarch64__)
-    #ifndef HWCAP_ASIMD
-      #define HWCAP_ASIMD (1UL << 1)
-    #endif
-    #ifndef HWCAP_FPHP
-      #define HWCAP_FPHP (1UL << 9)
-    #endif
-    #ifndef HWCAP_ASIMDHP
-      #define HWCAP_ASIMDHP (1UL << 10)
-    #endif
-    #ifndef HWCAP_ASIMDDP
-      #define HWCAP_ASIMDDP (1UL << 20)
-    #endif
-    #ifndef AT_HWCAP2
-      #define AT_HWCAP2 26
-    #endif
-    #ifndef HWCAP2_I8MM
-      #define HWCAP2_I8MM (1UL << 13)
-    #endif
-  #elif defined(__arm__)
-    #ifndef HWCAP_NEON
-      #define HWCAP_NEON (1UL << 12)
-    #endif
-  #endif
+#include <sys/auxv.h>
+#if defined(__aarch64__)
+#ifndef HWCAP_ASIMD
+#define HWCAP_ASIMD (1UL << 1)
+#endif
+#ifndef HWCAP_FPHP
+#define HWCAP_FPHP (1UL << 9)
+#endif
+#ifndef HWCAP_ASIMDHP
+#define HWCAP_ASIMDHP (1UL << 10)
+#endif
+#ifndef HWCAP_ASIMDDP
+#define HWCAP_ASIMDDP (1UL << 20)
+#endif
+#ifndef AT_HWCAP2
+#define AT_HWCAP2 26
+#endif
+#ifndef HWCAP2_I8MM
+#define HWCAP2_I8MM (1UL << 13)
+#endif
+#elif defined(__arm__)
+#ifndef HWCAP_NEON
+#define HWCAP_NEON (1UL << 12)
+#endif
+#endif
 #endif
 
 static tinyvoice_cpu_info g_cached_cpu;
@@ -59,8 +59,7 @@ static void probe_cpu_topology(uint32_t *out_cores, uint32_t *out_big, uint32_t 
     for (uint32_t c = 0; c < cores; c++) {
         freqs[c] = 0;
         char path[128];
-        snprintf(path, sizeof(path),
-                 "/sys/devices/system/cpu/cpu%u/cpufreq/cpuinfo_max_freq", c);
+        snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%u/cpufreq/cpuinfo_max_freq", c);
         FILE *fp = fopen(path, "r");
         if (fp) {
             unsigned long f = 0;
@@ -95,48 +94,48 @@ static uint32_t probe_simd_flags(char arch[24]) {
 #if defined(__aarch64__) || defined(_M_ARM64)
     snprintf(arch, 24, "arm64");
     flags |= TV_SIMD_NEON;
-  #if defined(__linux__)
+#if defined(__linux__)
     unsigned long hw = getauxval(AT_HWCAP);
     if (hw & HWCAP_ASIMDDP) flags |= TV_SIMD_DOTPROD;
     if ((hw & HWCAP_FPHP) || (hw & HWCAP_ASIMDHP)) flags |= TV_SIMD_FP16;
     unsigned long hw2 = getauxval(AT_HWCAP2);
     if (hw2 & HWCAP2_I8MM) flags |= TV_SIMD_I8MM;
-  #elif defined(__APPLE__)
+#elif defined(__APPLE__)
     /* Apple Silicon ARM64 supports NEON, dotprod, and FP16 across all devices. */
     flags |= TV_SIMD_DOTPROD | TV_SIMD_FP16;
-  #else
-    #if defined(__ARM_FEATURE_DOTPROD)
-      flags |= TV_SIMD_DOTPROD;
-    #endif
-    #if defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
-      flags |= TV_SIMD_FP16;
-    #endif
-    #if defined(__ARM_FEATURE_MATMUL_INT8)
-      flags |= TV_SIMD_I8MM;
-    #endif
-  #endif
+#else
+#if defined(__ARM_FEATURE_DOTPROD)
+    flags |= TV_SIMD_DOTPROD;
+#endif
+#if defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+    flags |= TV_SIMD_FP16;
+#endif
+#if defined(__ARM_FEATURE_MATMUL_INT8)
+    flags |= TV_SIMD_I8MM;
+#endif
+#endif
 #elif defined(__arm__)
     snprintf(arch, 24, "armv7");
-  #if defined(__linux__)
+#if defined(__linux__)
     unsigned long hw = getauxval(AT_HWCAP);
     if (hw & HWCAP_NEON) flags |= TV_SIMD_NEON;
-  #elif defined(__ARM_NEON)
+#elif defined(__ARM_NEON)
     flags |= TV_SIMD_NEON;
-  #endif
+#endif
 #elif defined(__x86_64__) || defined(_M_X64)
     snprintf(arch, 24, "x86_64");
-  #if (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)
     __builtin_cpu_init();
     if (__builtin_cpu_supports("avx2")) flags |= TV_SIMD_AVX2;
     if (__builtin_cpu_supports("fma")) flags |= TV_SIMD_FMA;
-  #else
-    #if defined(__AVX2__)
-      flags |= TV_SIMD_AVX2;
-    #endif
-    #if defined(__FMA__)
-      flags |= TV_SIMD_FMA;
-    #endif
-  #endif
+#else
+#if defined(__AVX2__)
+    flags |= TV_SIMD_AVX2;
+#endif
+#if defined(__FMA__)
+    flags |= TV_SIMD_FMA;
+#endif
+#endif
 #elif defined(__wasm_simd128__)
     snprintf(arch, 24, "wasm");
 #else
@@ -156,8 +155,7 @@ static void init_cpu_info(void) {
     int is_arm64 = (strcmp(info.arch, "arm64") == 0);
     int is_armv7 = (strcmp(info.arch, "armv7") == 0);
     int is_x86_64 = (strcmp(info.arch, "x86_64") == 0);
-    int has_fast_int4 = ((info.simd_flags & TV_SIMD_DOTPROD) != 0) ||
-                        ((info.simd_flags & TV_SIMD_AVX2) != 0);
+    int has_fast_int4 = ((info.simd_flags & TV_SIMD_DOTPROD) != 0) || ((info.simd_flags & TV_SIMD_AVX2) != 0);
 
     if (is_armv7 || info.cpu_cores <= 2) {
         info.recommended_tier = TV_TIER_ULTRA_LOW;
@@ -170,8 +168,7 @@ static void init_cpu_info(void) {
         info.recommended_beam = 2;
         info.recommended_instant_ms = 0;
     } else if ((is_arm64 && (info.simd_flags & TV_SIMD_I8MM)) ||
-               (is_arm64 && info.big_cores >= 3 && info.max_khz >= 2500000u) ||
-               (is_x86_64 && info.cpu_cores >= 4)) {
+               (is_arm64 && info.big_cores >= 3 && info.max_khz >= 2500000u) || (is_x86_64 && info.cpu_cores >= 4)) {
         info.recommended_tier = TV_TIER_HIGH;
         info.recommended_threads = info.big_cores >= 2 ? 2u : 1u;
         info.recommended_beam = 4;
@@ -184,13 +181,11 @@ static void init_cpu_info(void) {
     }
 
     int expected = 0;
-    if (__atomic_compare_exchange_n(&g_cpu_init, &expected, 1, 0,
-                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    if (__atomic_compare_exchange_n(&g_cpu_init, &expected, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         g_cached_cpu = info;
         __atomic_store_n(&g_cpu_init, 2, __ATOMIC_RELEASE);
     } else {
-        while (__atomic_load_n(&g_cpu_init, __ATOMIC_ACQUIRE) != 2) {
-            /* brief wait for concurrent first-time probe */
+        while (__atomic_load_n(&g_cpu_init, __ATOMIC_ACQUIRE) != 2) { /* brief wait for concurrent first-time probe */
         }
     }
 }

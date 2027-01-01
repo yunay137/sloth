@@ -14,10 +14,15 @@
 static int g_fail = 0;
 static int g_skip = 0;
 
-#define CHECK(cond, msg) do { \
-    if (!(cond)) { fprintf(stderr, "FAIL: %s\n", msg); g_fail++; } \
-    else { printf("[PASS] %s\n", msg); } \
-} while (0)
+#define CHECK(cond, msg) \
+    do { \
+        if (!(cond)) { \
+            fprintf(stderr, "FAIL: %s\n", msg); \
+            g_fail++; \
+        } else { \
+            printf("[PASS] %s\n", msg); \
+        } \
+    } while (0)
 
 static long rss_kb(void) {
     struct rusage ru;
@@ -37,9 +42,16 @@ static float *load_wav(const char *path, size_t *n_out, uint32_t *sr_out) {
     fseek(fp, 0, SEEK_END);
     long sz = ftell(fp);
     fseek(fp, 0, SEEK_SET);
-    if (sz < 44) { fclose(fp); return NULL; }
+    if (sz < 44) {
+        fclose(fp);
+        return NULL;
+    }
     uint8_t *buf = (uint8_t *)malloc((size_t)sz);
-    if (!buf || fread(buf, 1, (size_t)sz, fp) != (size_t)sz) { free(buf); fclose(fp); return NULL; }
+    if (!buf || fread(buf, 1, (size_t)sz, fp) != (size_t)sz) {
+        free(buf);
+        fclose(fp);
+        return NULL;
+    }
     fclose(fp);
     uint16_t fmt = 0, ch = 0, bps = 0;
     uint32_t sr = 0, data_len = 0;
@@ -50,13 +62,20 @@ static float *load_wav(const char *path, size_t *n_out, uint32_t *sr_out) {
         const uint8_t *cb = buf + pos + 8;
         if (pos + 8 + clen > (size_t)sz) break;
         if (memcmp(buf + pos, "fmt ", 4) == 0 && clen >= 16) {
-            fmt = rd_u16(cb); ch = rd_u16(cb + 2); sr = rd_u32(cb + 4); bps = rd_u16(cb + 14);
+            fmt = rd_u16(cb);
+            ch = rd_u16(cb + 2);
+            sr = rd_u32(cb + 4);
+            bps = rd_u16(cb + 14);
         } else if (memcmp(buf + pos, "data", 4) == 0) {
-            data = cb; data_len = clen;
+            data = cb;
+            data_len = clen;
         }
         pos += 8 + clen + (clen & 1);
     }
-    if (!data || ch == 0 || sr == 0) { free(buf); return NULL; }
+    if (!data || ch == 0 || sr == 0) {
+        free(buf);
+        return NULL;
+    }
     size_t bpsamp = bps / 8;
     size_t n = data_len / (bpsamp * ch);
     float *pcm = (float *)malloc((n ? n : 1) * sizeof(float));
@@ -102,7 +121,13 @@ static void strip_words(const char *in, char *out, size_t cap) {
         unsigned char c = *p;
         int keep = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 0x80;
         if (c == '.' || c == ',' || c == '?' || c == '!' || c == ';' || c == ':') keep = 0;
-        if (!keep) { if (!sp && n + 1 < cap) { out[n++] = ' '; sp = 1; } continue; }
+        if (!keep) {
+            if (!sp && n + 1 < cap) {
+                out[n++] = ' ';
+                sp = 1;
+            }
+            continue;
+        }
         if (c >= 'A' && c <= 'Z') c = (unsigned char)(c - 'A' + 'a');
         out[n++] = (char)c;
         sp = 0;
@@ -125,7 +150,13 @@ static char *file_decode(tinyasr_models *m, const char *lang, const float *pcm, 
         char piece[8192];
         json_text(js, piece, sizeof piece);
         size_t pl = strlen(piece);
-        acc = (char *)realloc(acc, len + pl + 2);
+        char *grown = (char *)realloc(acc, len + pl + 2);
+        if (!grown) {
+            free(acc);
+            tinyasr_file_free(f);
+            return NULL;
+        }
+        acc = grown;
         if (len && pl) acc[len++] = ' ';
         memcpy(acc + len, piece, pl + 1);
         len += pl;
@@ -134,8 +165,8 @@ static char *file_decode(tinyasr_models *m, const char *lang, const float *pcm, 
     return acc;
 }
 
-static char *stream_decode(tinyasr_models *m, const char *lang, const float *pcm, size_t n,
-                           int beam, int second_pass, int punct, char *partial_out, size_t partial_cap) {
+static char *stream_decode(tinyasr_models *m, const char *lang, const float *pcm, size_t n, int beam, int second_pass,
+                           int punct, char *partial_out, size_t partial_cap) {
     char err[256] = {0};
     tinyasr_session *s = tinyasr_session_new(m, lang, NULL, (uint32_t)beam, 0, err, sizeof err);
     if (!s) return NULL;
@@ -160,7 +191,10 @@ static int word_count(const char *s) {
     int n = 0, in = 0;
     for (; *s; s++) {
         if (*s == ' ') in = 0;
-        else if (!in) { in = 1; n++; }
+        else if (!in) {
+            in = 1;
+            n++;
+        }
     }
     return n;
 }
@@ -207,19 +241,18 @@ typedef struct {
 static void *thread_decode(void *arg) {
     job_t *j = (job_t *)arg;
     char *t = file_decode(j->m, j->lang, j->pcm, j->n, 1);
-    if (t) { snprintf(j->out, sizeof j->out, "%s", t); j->ok = 1; free(t); }
+    if (t) {
+        snprintf(j->out, sizeof j->out, "%s", t);
+        j->ok = 1;
+        free(t);
+    }
     return NULL;
 }
 
 static void test_punct_preserves_words(void) {
-    const char *samples[] = {
-        "ask not what your country can do for you",
-        "what time is it",
-        "आप कैसे हैं",
-        "আপনি কেমন আছেন",
-        NULL
-    };
-    const char *langs[] = { "en", "en", "hi-Deva", "bn" };
+    const char *samples[] = {"ask not what your country can do for you", "what time is it", "आप कैसे हैं", "আপনি কেমন আছেন",
+                             NULL};
+    const char *langs[] = {"en", "en", "hi-Deva", "bn"};
     for (int i = 0; samples[i]; i++) {
         char out[512], a[512], b[512];
         int n = tinyvoice_punctuate(langs[i], samples[i], out, sizeof out);
@@ -290,7 +323,12 @@ int main(void) {
         strip_words(st_p ? st_p : "", nw_p, sizeof nw_p);
         CHECK(strcmp(nw_st, nw_p) == 0, "stream punctuation does not change recognised words");
 
-        free(g1); free(g2); free(b4); free(st); free(st_raw); free(st_p);
+        free(g1);
+        free(g2);
+        free(b4);
+        free(st);
+        free(st_raw);
+        free(st_p);
     }
 
     /* Edge audio: silence, noise, clipping, very short. */
@@ -369,13 +407,15 @@ int main(void) {
         char *m = file_decode(hi, "mr-Deva", pcm, n, 1);
         char *u = file_decode(hi, "ur", pcm, n, 1);
         CHECK(h && m && u, "language switch across sessions on one pack");
-        free(h); free(m); free(u);
+        free(h);
+        free(m);
+        free(u);
     }
 
     /* Thread safety: two concurrent full decodes on one model. */
     if (pcm) {
-        job_t a = { .m = hi, .pcm = pcm, .n = n, .lang = "hi-Deva" };
-        job_t b = { .m = hi, .pcm = pcm, .n = n, .lang = "hi-Deva" };
+        job_t a = {.m = hi, .pcm = pcm, .n = n, .lang = "hi-Deva"};
+        job_t b = {.m = hi, .pcm = pcm, .n = n, .lang = "hi-Deva"};
         pthread_t ta, tb;
         pthread_create(&ta, NULL, thread_decode, &a);
         pthread_create(&tb, NULL, thread_decode, &b);

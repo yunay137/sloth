@@ -25,8 +25,8 @@ static void test_cpu_detection(void) {
     assert(memcmp(&info, &info2, sizeof(info)) == 0);
 
     printf("[PASS] test_cpu_detection (arch=%s backend=%s cores=%u big=%u khz=%u simd=0x%x tier=%d threads=%u)\n",
-           info.arch, tinyvoice_backend_name(), info.cpu_cores, info.big_cores,
-           info.max_khz, info.simd_flags, info.recommended_tier, info.recommended_threads);
+           info.arch, tinyvoice_backend_name(), info.cpu_cores, info.big_cores, info.max_khz, info.simd_flags,
+           info.recommended_tier, info.recommended_threads);
 }
 
 typedef struct {
@@ -49,12 +49,12 @@ static void test_pool_power_modes(void) {
     assert(ref && out);
     for (size_t i = 0; i < N; i++) ref[i] = (float)(i * i);
 
-    int modes[3] = { TV_POWER_PERFORMANCE, TV_POWER_BALANCED, TV_POWER_BATTERY_SAVER };
+    int modes[3] = {TV_POWER_PERFORMANCE, TV_POWER_BALANCED, TV_POWER_BATTERY_SAVER};
     for (int mi = 0; mi < 3; mi++) {
         tv_pool_set_power_mode(p, modes[mi]);
         assert(tv_pool_get_power_mode(p) == modes[mi]);
         memset(out, 0, N * sizeof(float));
-        pool_test_ctx ctx = { out };
+        pool_test_ctx ctx = {out};
         tv_pool_run(p, N, 1000000, pool_square_task, &ctx);
         for (size_t i = 0; i < N; i++) {
             assert(fabsf(out[i] - ref[i]) < 1e-5f);
@@ -134,8 +134,7 @@ static void test_itn_formatting(void) {
     assert_itn("en", "meet at six thirty pm", "meet at 6:30 PM");
     assert_itn("en", "wake up at nine am", "wake up at 9 AM");
     /* Spoken punctuation & formatting commands */
-    assert_itn("en", "hello world full stop new line how are you question mark",
-               "hello world.\nhow are you?");
+    assert_itn("en", "hello world full stop new line how are you question mark", "hello world.\nhow are you?");
     assert_itn("en", "first paragraph new paragraph second", "first paragraph\n\nsecond");
     /* Prose preservation: ordinary small numbers should remain words */
     assert_itn("en", "one day two friends went home", "one day two friends went home");

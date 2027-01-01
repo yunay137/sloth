@@ -3,6 +3,7 @@ package dev.tinyvoice
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -41,6 +42,10 @@ class TinyVoiceTranscriber(
     private val silenceAutoStopMs: Long = 0L,
     private val useAudioEffects: Boolean = true,
     private val contextHint: String? = null,
+    private val appTitle: String? = null,
+    private val vocabPaths: List<String> = emptyList(),
+    private val learnedPairs: List<Pair<String, String>> = emptyList(),
+    private val secondPass: Boolean = !lowCpu,
     private val appContext: Context? = null,
     private val onError: ((String) -> Unit)? = null,
     private val onLatency: ((hopMs: Double) -> Unit)? = null,
@@ -75,6 +80,13 @@ class TinyVoiceTranscriber(
     external fun nativeSessionSetAutoCommit(session: Long, enabled: Boolean)
     external fun nativeSessionSetMaxUtteranceMs(session: Long, maxMs: Int)
     external fun nativeSessionSetVadAggressiveness(session: Long, level: Int)
+    external fun nativeSessionSetSecondPass(session: Long, enabled: Boolean)
+    external fun nativeSessionSetPunctuate(session: Long, enabled: Boolean)
+    external fun nativeVocabCreate(): Long
+    external fun nativeVocabFree(vocab: Long)
+    external fun nativeVocabLoadFile(vocab: Long, path: String): Boolean
+    external fun nativeVocabAdd(vocab: Long, lang: String?, spoken: String, output: String, boost: Float): Boolean
+    external fun nativeSessionSetVocab(session: Long, vocab: Long)
     external fun nativeSessionSetContext(
         session: Long,
         title: String?,
@@ -219,6 +231,7 @@ class TinyVoiceTranscriber(
             recording = false
             return
         }
+        preferBluetoothMic(recorder)
 
         var noiseSuppressor: NoiseSuppressor? = null
         var agc: AutomaticGainControl? = null
@@ -250,9 +263,19 @@ class TinyVoiceTranscriber(
         nativeSessionSetAutoCommit(session, autoCommit)
         nativeSessionSetMaxUtteranceMs(session, maxUtteranceMs.coerceAtLeast(0))
         nativeSessionSetVadAggressiveness(session, currentVadAggressiveness)
+        nativeSessionSetSecondPass(session, secondPass && !lowCpu)
+        nativeSessionSetPunctuate(session, true)
         profileDirty = false
-        if (!contextHint.isNullOrBlank()) {
-            nativeSessionSetContext(session, null, null, contextHint, 1.0f)
+        val vocab = nativeVocabCreate()
+        if (vocab != 0L) {
+            for (path in vocabPaths) nativeVocabLoadFile(vocab, path)
+            for ((spoken, output) in learnedPairs) {
+                nativeVocabAdd(vocab, lang, spoken, output, 2.2f)
+            }
+            nativeSessionSetVocab(session, vocab)
+        }
+        if (!contextHint.isNullOrBlank() || !appTitle.isNullOrBlank()) {
+            nativeSessionSetContext(session, appTitle, null, contextHint, 1.2f)
         }
 
         val audioFocus = requestAudioFocus()
@@ -300,10 +323,40 @@ class TinyVoiceTranscriber(
             recorder.release()
             abandonAudioFocus(audioFocus)
             nativeSessionFree(session)
+            if (vocab != 0L) nativeVocabFree(vocab)
             recording = false
             if (autoStopped) {
                 onAutoStopped?.invoke()
             }
+        }
+    }
+
+    private fun preferBluetoothMic(recorder: AudioRecord) {
+        val ctx = appContext ?: return
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val devices = am.availableCommunicationDevices
+                val bt = devices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                }
+                if (bt != null) {
+                    am.setCommunicationDevice(bt)
+                    recorder.setPreferredDevice(bt)
+                    return
+                }
+            }
+            @Suppress("DEPRECATION")
+            if (am.isBluetoothScoAvailableOffCall) {
+                am.startBluetoothSco()
+                am.isBluetoothScoOn = true
+            }
+            val inputs = am.getDevices(AudioManager.GET_DEVICES_INPUTS)
+            val sco = inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+            if (sco != null) recorder.setPreferredDevice(sco)
+        } catch (_: Exception) {
+            // Keep the default microphone if a headset route is unavailable.
         }
     }
 }

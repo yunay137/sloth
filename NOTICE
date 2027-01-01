@@ -1,0 +1,36 @@
+Sloth / tinyvoice
+Copyright 2026-2027 Sloth contributors
+
+This product includes software developed for on-device speech recognition.
+
+## Telegram TinyASR models
+
+The English and Hindi language packs are the public TinyASR Zipformer models from
+https://huggingface.co/TelegramMessenger/TinyASR
+License: Apache License 2.0
+
+## FLEURS evaluation data
+
+Word-error measurements use the public FLEURS test splits from
+https://huggingface.co/datasets/google/fleurs
+License: Creative Commons Attribution 4.0 International (CC-BY-4.0)
+FLEURS audio is used only for local measurement and is not shipped in the APK.
+
+## Names vocabulary
+
+`vocab/names-v1.tvocab` is built from Wikidata labels (CC0) and US Census public-domain
+name files. See `vocab/NAMES.md`.
+
+## JFK reference clip
+
+Budget checks use the public-domain JFK inaugural excerpt distributed with whisper.cpp
+samples.
+
+## AndroidX and Material Components
+
+The Android app uses AndroidX and Material Components under the Apache License 2.0.
+
+## Blood reference engine
+
+`blood_tinyvoice/` is an in-repo reference implementation of the same engine and is not
+packaged in the Android APK.

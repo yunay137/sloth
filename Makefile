@@ -1,5 +1,5 @@
 CC      ?= gcc
-CFLAGS  ?= -O3 -std=c11 -Wall -Wextra -Wpedantic -fPIC -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
+CFLAGS  ?= -O3 -std=c11 -Wall -Wextra -Wpedantic -fPIC -ffunction-sections -fdata-sections -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
 LDFLAGS ?= -lm -lpthread
 
 # Compiler target triple from --target= on CC, otherwise $(CC) -dumpmachine.
@@ -71,7 +71,7 @@ $(LIB_A): $(OBJS)
 	ar rcs $@ $(OBJS)
 
 $(LIB_SO): $(OBJS)
-	$(CC) -shared -o $@ $(OBJS) $(LDFLAGS)
+	$(CC) -shared -Wl,--gc-sections -o $@ $(OBJS) $(LDFLAGS)
 
 $(CLI): cli/tinyvoice_cli.c $(LIB_A)
 	$(CC) $(CFLAGS) $(ARCH_FLAGS) $(INCLUDES) cli/tinyvoice_cli.c $(LIB_A) $(EXE_LDFLAGS) -o $@

@@ -8,8 +8,6 @@ if(ANDROID_ABI STREQUAL "arm64-v8a")
     # Baseline ARMv8.0-A prevents SIGILL on older/budget 64-bit SoCs (e.g. Cortex-A53).
     # ARMv8.2+ SDOT kernels are isolated in tv_kernels_dotprod.c and selected at runtime.
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -march=armv8-a")
-elseif(ANDROID_ABI STREQUAL "armeabi-v7a")
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -mfpu=neon -mfloat-abi=softfp")
 endif()
 
 add_library(tinyvoice SHARED
@@ -21,9 +19,16 @@ add_library(tinyvoice SHARED
     ../../src/tv_vad.c
     ../../src/tv_tzf.c
     ../../src/tv_zipformer.c
+    ../../src/tv_zapformer.c
     ../../src/tv_decoder.c
+    ../../src/tv_context.c
+    ../../src/tv_punct.c
+    ../../src/tv_vocab.c
     ../../src/tv_api.c
     ../../src/tv_wav.c
+    ../../src/tv_sha256.c
+    ../../src/tv_pack.c
+    ../../src/tv_lid.c
     ../../src/tv_itn.c
     tv_jni.c
 )

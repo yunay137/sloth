@@ -373,11 +373,11 @@ static void tzf_put(tzf_buf *b, const void *src, size_t n) {
 
 static void tzf_u8(tzf_buf *b, uint8_t v) { tzf_put(b, &v, 1); }
 static void tzf_u16(tzf_buf *b, uint16_t v) {
-    uint8_t d[2] = { (uint8_t)v, (uint8_t)(v >> 8) };
+    uint8_t d[2] = {(uint8_t)v, (uint8_t)(v >> 8)};
     tzf_put(b, d, 2);
 }
 static void tzf_u32(tzf_buf *b, uint32_t v) {
-    uint8_t d[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
+    uint8_t d[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)};
     tzf_put(b, d, 4);
 }
 static void tzf_i32(tzf_buf *b, int32_t v) { tzf_u32(b, (uint32_t)v); }
@@ -497,17 +497,17 @@ static void test_malformed_tzf_models(void) {
 }
 
 static void write_u16le(FILE *fp, uint16_t v) {
-    uint8_t b[2] = { (uint8_t)v, (uint8_t)(v >> 8) };
+    uint8_t b[2] = {(uint8_t)v, (uint8_t)(v >> 8)};
     fwrite(b, 1, 2, fp);
 }
 
 static void write_u32le(FILE *fp, uint32_t v) {
-    uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
+    uint8_t b[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)};
     fwrite(b, 1, 4, fp);
 }
 
-static int write_wav(const char *path, uint16_t fmt, uint16_t ch, uint32_t sr, uint16_t bps,
-                     const void *data, uint32_t data_len) {
+static int write_wav(const char *path, uint16_t fmt, uint16_t ch, uint32_t sr, uint16_t bps, const void *data,
+                     uint32_t data_len) {
     FILE *fp = fopen(path, "wb");
     if (!fp) return 0;
     uint32_t byte_rate = sr * ch * (bps / 8 ? bps / 8 : 1);
@@ -535,7 +535,7 @@ static void test_wav_loader(void) {
     const char *bad0_path = "/tmp/tinyvoice_bps0.wav";
     const char *bad4_path = "/tmp/tinyvoice_bps4.wav";
     const char *bad24_path = "/tmp/tinyvoice_bps24.wav";
-    int16_t samples[8] = { 0, 1000, -1000, 2000, -2000, 0, 123, -123 };
+    int16_t samples[8] = {0, 1000, -1000, 2000, -2000, 0, 123, -123};
     CHECK(write_wav(ok_path, 1, 1, 16000, 16, samples, sizeof(samples)));
     CHECK(write_wav(bad0_path, 1, 1, 16000, 0, samples, sizeof(samples)));
     CHECK(write_wav(bad4_path, 1, 1, 16000, 4, samples, sizeof(samples)));
@@ -670,13 +670,17 @@ static void test_lid_probe(void) {
     memset(buf, 0, sizeof(buf));
     memcpy(buf, "TLID", 4);
     buf[4] = 1;
-    buf[8] = 80;          /* n_mels */
-    buf[12] = 0x80; buf[13] = 0x01; /* dim 384 */
-    buf[16] = 6;          /* heads */
-    buf[20] = 1;          /* n_layers */
-    buf[24] = 1;          /* n_langs */
-    buf[28] = 16; buf[29] = 0; buf[30] = 0; buf[31] = 0; /* ffn */
-    buf[32] = 2;          /* code length */
+    buf[8] = 80; /* n_mels */
+    buf[12] = 0x80;
+    buf[13] = 0x01; /* dim 384 */
+    buf[16] = 6; /* heads */
+    buf[20] = 1; /* n_layers */
+    buf[24] = 1; /* n_langs */
+    buf[28] = 16;
+    buf[29] = 0;
+    buf[30] = 0;
+    buf[31] = 0; /* ffn */
+    buf[32] = 2; /* code length */
     buf[33] = 'h';
     buf[34] = 'i';
     tinyvoice_lid_info info;
@@ -685,7 +689,6 @@ static void test_lid_probe(void) {
     CHECK(info.n_langs == 1 && tinyvoice_lid_has_lang(&info, "hi"));
     printf("[PASS] tinylid header probe\n");
 }
-
 
 int main(void) {
     test_i4g64_accuracy();

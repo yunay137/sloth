@@ -5,10 +5,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-# Thresholds sit above measured host numbers with CI headroom:
-#   stripped libtinyvoice.so ~191 KiB, stream RSS ~47 MB, full infer ~450 ms on 11 s JFK.
-MAX_LIB_BYTES="${MAX_LIB_BYTES:-262144}"
-MAX_RSS_KB="${MAX_RSS_KB:-81920}"
+# Thresholds sit above measured host numbers with CI headroom.
+# The integrated engine includes Zapformer, vocabulary, punctuation, packs, and ITN,
+# so the stripped library is larger than the original Zipformer-only build.
+MAX_LIB_BYTES="${MAX_LIB_BYTES:-360448}"
+MAX_RSS_KB="${MAX_RSS_KB:-98304}"
 MAX_INFER_MS="${MAX_INFER_MS:-3000}"
 MIN_RTFX="${MIN_RTFX:-4}"
 

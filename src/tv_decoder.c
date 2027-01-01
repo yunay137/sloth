@@ -1,14 +1,17 @@
 #include "tv_internal.h"
 #include <ctype.h>
 
-static tv_token *tv_decode_beam_rnnt(const tinyasr_models *m, const float *enc, int te, int lang,
-                                     int beam, uint32_t frame0, const tv_ctx_graph *cg, int *out_n);
-static tv_token *decode_tdt_beam(const tinyasr_models *m, const float *enc, int te, int lang,
-                                 int beam, const tv_ctx_graph *cg, int *out_n);
+static tv_token *tv_decode_beam_rnnt(const tinyasr_models *m, const float *enc, int te, int lang, int beam,
+                                     uint32_t frame0, const tv_ctx_graph *cg, int *out_n);
+static tv_token *decode_tdt_beam(const tinyasr_models *m, const float *enc, int te, int lang, int beam,
+                                 const tv_ctx_graph *cg, int *out_n);
 
 static void emb_row_into(const tinyasr_models *m, uint32_t id, float *dst) {
     int d = m->dec_dim;
-    if (id >= (uint32_t)m->dec_emb.vocab) { memset(dst, 0, (size_t)d * sizeof(float)); return; }
+    if (id >= (uint32_t)m->dec_emb.vocab) {
+        memset(dst, 0, (size_t)d * sizeof(float));
+        return;
+    }
     if (m->dec_emb.is_i8) {
         const int8_t *q = (const int8_t *)(m->dec_emb.q + (size_t)id * d);
         float s = m->dec_emb.s[id];
@@ -71,7 +74,11 @@ static void decoder_y(const tinyasr_models *m, const tv_decoding *dec, float *y)
         float *res = (float *)tv_malloc((size_t)d * sizeof(float));
         tv_linear_apply_single_thread(&m->conv2.lin_out, mid, 1, res);
         for (int o = 0; o < d; o++) y[o] += m->conv2.gate * res[o];
-        free(h1); free(dw); free(vg); free(mid); free(res);
+        free(h1);
+        free(dw);
+        free(vg);
+        free(mid);
+        free(res);
     } else {
         tv_dec_conv_g4(m->dec_conv_packed, rows, d, m->dec_conv_k, y);
     }
@@ -159,31 +166,32 @@ void tv_dec_copy(const tinyasr_models *m, const tv_decoding *src, tv_decoding *d
     }
 }
 
-static void dec_copy(const tinyasr_models *m, const tv_decoding *src, tv_decoding *dst) {
-    tv_dec_copy(m, src, dst);
-}
+static void dec_copy(const tinyasr_models *m, const tv_decoding *src, tv_decoding *dst) { tv_dec_copy(m, src, dst); }
 
 static int argmax_from(const float *v, int n, int from) {
     int best = from;
-    for (int i = from + 1; i < n; i++) if (v[i] > v[best]) best = i;
+    for (int i = from + 1; i < n; i++)
+        if (v[i] > v[best]) best = i;
     return best;
 }
 
-static int best_boosted(const float *logit, int vn, const uint32_t *ids,
-                        const tv_ctx_graph *cg, uint16_t state) {
+static int best_boosted(const float *logit, int vn, const uint32_t *ids, const tv_ctx_graph *cg, uint16_t state) {
     int best = 0;
     float mx = logit[0];
     if (cg && ids[0] != 0) mx += tv_ctx_delta(cg, state, ids[0]);
     for (int k = 1; k < vn; k++) {
         float sc = logit[k];
         if (cg && ids[k] != 0) sc += tv_ctx_delta(cg, state, ids[k]);
-        if (sc > mx) { mx = sc; best = k; }
+        if (sc > mx) {
+            mx = sc;
+            best = k;
+        }
     }
     return best;
 }
 
-static tv_token *decode_tdt_greedy(const tinyasr_models *m, const float *enc, int te, int lang,
-                                   tv_decoding *dec, uint32_t frame0, const tv_ctx_graph *cg, int *out_n) {
+static tv_token *decode_tdt_greedy(const tinyasr_models *m, const float *enc, int te, int lang, tv_decoding *dec,
+                                   uint32_t frame0, const tv_ctx_graph *cg, int *out_n) {
     *out_n = 0;
     if (te <= 0) return NULL;
     int jd = m->joiner_dim;
@@ -218,7 +226,8 @@ static tv_token *decode_tdt_greedy(const tinyasr_models *m, const float *enc, in
                 dec->ctx_state = tv_ctx_step(cg, dec->ctx_state, id, &delta);
             }
             float mx = logit[0];
-            for (int k = 1; k < vn; k++) if (logit[k] > mx) mx = logit[k];
+            for (int k = 1; k < vn; k++)
+                if (logit[k] > mx) mx = logit[k];
             float lse = tv_log_sum_exp(logit, (size_t)vn, mx);
             if (n >= cap) {
                 cap *= 2;
@@ -230,24 +239,30 @@ static tv_token *decode_tdt_greedy(const tinyasr_models *m, const float *enc, in
             n++;
             dec_advance(m, dec, id);
             dec->run = (d == 0) ? dec->run + 1 : 0;
-            if (dec->run >= 5) { d = 1; dec->run = 0; }
+            if (dec->run >= 5) {
+                d = 1;
+                dec->run = 0;
+            }
         }
         if (d < 1 && id == 0) d = 1;
         i += d;
     }
     dec->skip = i - te;
-    free(h); free(logit); free(dl); free(ep);
+    free(h);
+    free(logit);
+    free(dl);
+    free(ep);
     *out_n = n;
     return toks;
 }
 
-tv_token *tv_decode_greedy(const tinyasr_models *m, const float *enc, int te, int lang,
-                           tv_decoding *dec, uint32_t frame0, int *out_n) {
+tv_token *tv_decode_greedy(const tinyasr_models *m, const float *enc, int te, int lang, tv_decoding *dec,
+                           uint32_t frame0, int *out_n) {
     return tv_decode_greedy_ctx(m, enc, te, lang, dec, frame0, NULL, out_n);
 }
 
-tv_token *tv_decode_greedy_ctx(const tinyasr_models *m, const float *enc, int te, int lang,
-                               tv_decoding *dec, uint32_t frame0, const tv_ctx_graph *cg, int *out_n) {
+tv_token *tv_decode_greedy_ctx(const tinyasr_models *m, const float *enc, int te, int lang, tv_decoding *dec,
+                               uint32_t frame0, const tv_ctx_graph *cg, int *out_n) {
     if (m->has_dur) return decode_tdt_greedy(m, enc, te, lang, dec, frame0, cg, out_n);
     *out_n = 0;
     if (te <= 0) return NULL;
@@ -275,7 +290,8 @@ tv_token *tv_decode_greedy_ctx(const tinyasr_models *m, const float *enc, int te
             tv_linear_apply_single_thread(out_lin, h, 1, logit);
             int best = best_boosted(logit, vn, ids, cg, dec->ctx_state);
             float mx = logit[0];
-            for (int k = 1; k < vn; k++) if (logit[k] > mx) mx = logit[k];
+            for (int k = 1; k < vn; k++)
+                if (logit[k] > mx) mx = logit[k];
             uint32_t id = ids[best];
             if (id == 0) break;
             float lse = tv_log_sum_exp(logit, (size_t)vn, mx);
@@ -325,8 +341,8 @@ static int hyps_same(const tv_hyp *a, const tv_hyp *b) {
     return 1;
 }
 
-tv_token *tv_decode_beam(const tinyasr_models *m, const float *enc, int te, int lang,
-                         int beam, uint32_t frame0, int *out_n) {
+tv_token *tv_decode_beam(const tinyasr_models *m, const float *enc, int te, int lang, int beam, uint32_t frame0,
+                         int *out_n) {
     tv_decoding d;
     tv_dec_init(m, &d, lang);
     tv_token *t = tv_decode_search(m, enc, te, lang, &d, beam, frame0, NULL, out_n);
@@ -334,9 +350,8 @@ tv_token *tv_decode_beam(const tinyasr_models *m, const float *enc, int te, int 
     return t;
 }
 
-tv_token *tv_decode_search(const tinyasr_models *m, const float *enc, int te, int lang,
-                           tv_decoding *dec, int beam, uint32_t frame0,
-                           const tv_ctx_graph *cg, int *out_n) {
+tv_token *tv_decode_search(const tinyasr_models *m, const float *enc, int te, int lang, tv_decoding *dec, int beam,
+                           uint32_t frame0, const tv_ctx_graph *cg, int *out_n) {
     if (beam <= 1 || te <= 0) {
         return tv_decode_greedy_ctx(m, enc, te, lang, dec, frame0, cg, out_n);
     }
@@ -367,8 +382,8 @@ tv_token *tv_decode_search(const tinyasr_models *m, const float *enc, int te, in
     return beam_toks;
 }
 
-static tv_token *tv_decode_beam_rnnt(const tinyasr_models *m, const float *enc, int te, int lang,
-                                     int beam, uint32_t frame0, const tv_ctx_graph *cg, int *out_n) {
+static tv_token *tv_decode_beam_rnnt(const tinyasr_models *m, const float *enc, int te, int lang, int beam,
+                                     uint32_t frame0, const tv_ctx_graph *cg, int *out_n) {
     *out_n = 0;
     if (te <= 0) return NULL;
     if (beam > 16) beam = 16;
@@ -393,7 +408,12 @@ static tv_token *tv_decode_beam_rnnt(const tinyasr_models *m, const float *enc, 
     float *hrows = (float *)tv_malloc((size_t)beam * jd * sizeof(float));
     float *logits = (float *)tv_malloc((size_t)beam * vn * sizeof(float));
 
-    typedef struct { float score; int hi; int k; float lp; } cand_t;
+    typedef struct {
+        float score;
+        int hi;
+        int k;
+        float lp;
+    } cand_t;
     cand_t cand[20];
 
     for (int i = 0; i < te; i++) {
@@ -410,7 +430,8 @@ static tv_token *tv_decode_beam_rnnt(const tinyasr_models *m, const float *enc, 
         for (int hi = 0; hi < nh; hi++) {
             const float *lg = logits + (size_t)hi * vn;
             float mx = lg[0];
-            for (int k = 1; k < vn; k++) if (lg[k] > mx) mx = lg[k];
+            for (int k = 1; k < vn; k++)
+                if (lg[k] > mx) mx = lg[k];
             float lse = tv_log_sum_exp(lg, (size_t)vn, mx);
             float base_lp = hyps[hi].logp;
             for (int k = 0; k < vn; k++) {
@@ -484,20 +505,25 @@ static tv_token *tv_decode_beam_rnnt(const tinyasr_models *m, const float *enc, 
         for (int hi = 0; hi < nh; hi++) hyps[hi].logp += tv_ctx_finalize(cg, hyps[hi].ctx_state);
     }
     int best = 0;
-    for (int hi = 1; hi < nh; hi++) if (hyps[hi].logp > hyps[best].logp) best = hi;
+    for (int hi = 1; hi < nh; hi++)
+        if (hyps[hi].logp > hyps[best].logp) best = hi;
 
     int n_out = hyps[best].n_toks;
     tv_token *out = (tv_token *)tv_malloc((size_t)(n_out ? n_out : 1) * sizeof(tv_token));
     if (n_out > 0) memcpy(out, hyps[best].toks, (size_t)n_out * sizeof(tv_token));
 
     for (int hi = 0; hi < nh; hi++) hyp_free(&hyps[hi]);
-    free(hyps); free(next); free(hrows); free(logits); free(ep);
+    free(hyps);
+    free(next);
+    free(hrows);
+    free(logits);
+    free(ep);
     *out_n = n_out;
     return out;
 }
 
-static tv_token *decode_tdt_beam(const tinyasr_models *m, const float *enc, int te, int lang,
-                                 int beam, const tv_ctx_graph *cg, int *out_n) {
+static tv_token *decode_tdt_beam(const tinyasr_models *m, const float *enc, int te, int lang, int beam,
+                                 const tv_ctx_graph *cg, int *out_n) {
     *out_n = 0;
     if (te <= 0) return NULL;
     if (beam > 8) beam = 8;
@@ -509,7 +535,11 @@ static tv_token *decode_tdt_beam(const tinyasr_models *m, const float *enc, int 
     float *ep = (float *)tv_malloc((size_t)te * jd * sizeof(float));
     tv_linear_apply(&m->joiner.enc, enc, te, ep, m->pool);
 
-    typedef struct { tv_hyp *hyps; int n; int cap; } bucket_t;
+    typedef struct {
+        tv_hyp *hyps;
+        int n;
+        int cap;
+    } bucket_t;
     bucket_t *buckets = (bucket_t *)tv_calloc((size_t)te, sizeof(bucket_t));
     tv_hyp *done = NULL;
     int n_done = 0, cap_done = 0;
@@ -532,8 +562,13 @@ static tv_token *decode_tdt_beam(const tinyasr_models *m, const float *enc, int 
             /* keep top `beam` */
             for (int a = 0; a < ncur; a++) {
                 int best = a;
-                for (int b = a + 1; b < ncur; b++) if (cur[b].logp > cur[best].logp) best = b;
-                if (best != a) { tv_hyp tmp = cur[a]; cur[a] = cur[best]; cur[best] = tmp; }
+                for (int b = a + 1; b < ncur; b++)
+                    if (cur[b].logp > cur[best].logp) best = b;
+                if (best != a) {
+                    tv_hyp tmp = cur[a];
+                    cur[a] = cur[best];
+                    cur[best] = tmp;
+                }
             }
             if (ncur > beam) {
                 for (int a = beam; a < ncur; a++) hyp_free(&cur[a]);
@@ -554,10 +589,12 @@ static tv_token *decode_tdt_beam(const tinyasr_models *m, const float *enc, int 
                 tv_linear_apply_single_thread(out_lin, hrow, 1, logit);
                 tv_linear_apply_single_thread(&m->dur, hrow, 1, dl);
                 float mx = logit[0];
-                for (int k = 1; k < vn; k++) if (logit[k] > mx) mx = logit[k];
+                for (int k = 1; k < vn; k++)
+                    if (logit[k] > mx) mx = logit[k];
                 float lse = tv_log_sum_exp(logit, (size_t)vn, mx);
                 float dmx = dl[0];
-                for (int k = 1; k < dn; k++) if (dl[k] > dmx) dmx = dl[k];
+                for (int k = 1; k < dn; k++)
+                    if (dl[k] > dmx) dmx = dl[k];
                 float dlse = tv_log_sum_exp(dl, (size_t)dn, dmx);
 
                 int topk[8];
@@ -572,7 +609,10 @@ static tv_token *decode_tdt_beam(const tinyasr_models *m, const float *enc, int 
                         int pos = nt;
                         while (pos > 0 && biased > topv[pos - 1]) pos--;
                         if (nt < kk) nt++;
-                        for (int j = nt - 1; j > pos; j--) { topv[j] = topv[j - 1]; topk[j] = topk[j - 1]; }
+                        for (int j = nt - 1; j > pos; j--) {
+                            topv[j] = topv[j - 1];
+                            topk[j] = topk[j - 1];
+                        }
                         topv[pos] = biased;
                         topk[pos] = k;
                     }
@@ -588,7 +628,8 @@ static tv_token *decode_tdt_beam(const tinyasr_models *m, const float *enc, int 
                         nhyp.n_toks = cur[hi].n_toks + (id != 0 ? 1 : 0);
                         nhyp.cap_toks = nhyp.n_toks > 0 ? nhyp.n_toks : 1;
                         nhyp.toks = (tv_token *)tv_malloc((size_t)nhyp.cap_toks * sizeof(tv_token));
-                        if (cur[hi].n_toks > 0) memcpy(nhyp.toks, cur[hi].toks, (size_t)cur[hi].n_toks * sizeof(tv_token));
+                        if (cur[hi].n_toks > 0)
+                            memcpy(nhyp.toks, cur[hi].toks, (size_t)cur[hi].n_toks * sizeof(tv_token));
                         if (id != 0) {
                             nhyp.toks[cur[hi].n_toks].id = id;
                             nhyp.toks[cur[hi].n_toks].frame = (uint32_t)i;
@@ -664,7 +705,8 @@ static tv_token *decode_tdt_beam(const tinyasr_models *m, const float *enc, int 
             for (int i = 0; i < n_done; i++) done[i].logp += tv_ctx_finalize(cg, done[i].ctx_state);
         }
         int best = 0;
-        for (int i = 1; i < n_done; i++) if (done[i].logp > done[best].logp) best = i;
+        for (int i = 1; i < n_done; i++)
+            if (done[i].logp > done[best].logp) best = i;
         int n_out = done[best].n_toks;
         out = (tv_token *)tv_malloc((size_t)(n_out ? n_out : 1) * sizeof(tv_token));
         if (n_out > 0) memcpy(out, done[best].toks, (size_t)n_out * sizeof(tv_token));
@@ -677,7 +719,10 @@ static tv_token *decode_tdt_beam(const tinyasr_models *m, const float *enc, int 
         free(buckets[i].hyps);
     }
     free(buckets);
-    free(hrow); free(logit); free(dl); free(ep);
+    free(hrow);
+    free(logit);
+    free(dl);
+    free(ep);
     return out;
 }
 
@@ -706,9 +751,8 @@ static int is_sentence_end_utf8(const char *s, const tv_lang_info *li) {
     return 0;
 }
 
-tv_word *tv_tokens_to_words(const tinyasr_models *m, const tv_token *toks, int n_toks,
-                            int lang, float t0, int capitalize_first, int force_end_stop,
-                            int *out_n) {
+tv_word *tv_tokens_to_words(const tinyasr_models *m, const tv_token *toks, int n_toks, int lang, float t0,
+                            int capitalize_first, int force_end_stop, int *out_n) {
     *out_n = 0;
     if (!toks || n_toks <= 0) return NULL;
     const tv_lang_info *li = (lang >= 0 && lang < m->n_langs) ? &m->langs[lang] : NULL;
@@ -732,7 +776,10 @@ tv_word *tv_tokens_to_words(const tinyasr_models *m, const tv_token *toks, int n
             ws[n - 1].end = t;
             ws[n - 1].logp = toks[i].logp;
             for (const char *q = clean; *q; q++) {
-                if (isalnum((unsigned char)*q)) { ws[n - 1].t_last_alnum = t; break; }
+                if (isalnum((unsigned char)*q)) {
+                    ws[n - 1].t_last_alnum = t;
+                    break;
+                }
             }
         } else if (clean[0]) {
             if (n >= cap) {
@@ -795,7 +842,7 @@ void tv_json_append_escaped(char **buf, size_t *len, size_t *cap, const char *s)
     if (s) {
         for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
             if (*p == '"' || *p == '\\') {
-                char esc[2] = { '\\', (char)*p };
+                char esc[2] = {'\\', (char)*p};
                 str_append(buf, len, cap, esc, 2);
             } else if (*p == '\n') {
                 str_append(buf, len, cap, "\\n", 2);

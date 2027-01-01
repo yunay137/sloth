@@ -22,6 +22,7 @@ object TinyVoiceEngine {
     external fun nativeCpuInfo(): IntArray
     external fun nativeCpuArch(): String
     external fun nativeItn(lang: String?, text: String): String?
+    external fun nativePunctuate(lang: String?, text: String): String?
 
     data class CpuCapabilities(
         val cpuCores: Int,
@@ -91,6 +92,11 @@ object TinyVoiceEngine {
     fun formatItn(lang: String, text: String): String {
         if (text.isBlank()) return text
         return runCatching { nativeItn(lang, text) }.getOrNull() ?: text
+    }
+
+    fun punctuate(lang: String, text: String): String {
+        if (text.isBlank()) return text
+        return runCatching { nativePunctuate(lang, text) }.getOrNull() ?: text
     }
 
     fun probe(modelPath: String): ProbeResult {

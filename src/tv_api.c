@@ -1,18 +1,15 @@
 #include "tv_internal.h"
 
-uint32_t tinyasr_version(void) {
-    return 10u;
-}
+uint32_t tinyasr_version(void) { return 10u; }
 
-tinyasr_models *tinyasr_load(const uint8_t *asr, size_t asr_len,
-                             const uint8_t *vad, size_t vad_len,
-                             char *err, size_t err_len) {
-    (void)vad; (void)vad_len;
+tinyasr_models *tinyasr_load(const uint8_t *asr, size_t asr_len, const uint8_t *vad, size_t vad_len, char *err,
+                             size_t err_len) {
+    (void)vad;
+    (void)vad_len;
     return tv_tzf_load_mem(asr, asr_len, err, err_len);
 }
 
-tinyasr_models *tinyasr_load_file(const char *asr_path, const char *vad_path,
-                                  char *err, size_t err_len) {
+tinyasr_models *tinyasr_load_file(const char *asr_path, const char *vad_path, char *err, size_t err_len) {
     (void)vad_path;
     return tv_tzf_load_file(asr_path, err, err_len);
 }
@@ -22,8 +19,16 @@ uint32_t tinyasr_chunk_ms(const tinyasr_models *m) {
     return (uint32_t)(m->chunk * 20);
 }
 
-uint32_t tinyasr_lang_count(const tinyasr_models *m) {
-    return m ? (uint32_t)m->n_langs : 0;
+uint32_t tinyasr_lang_count(const tinyasr_models *m) { return m ? (uint32_t)m->n_langs : 0; }
+
+void tinyvoice_set_power_mode(tinyasr_models *m, int mode) {
+    if (!m) return;
+    tv_pool_set_power_mode(m->pool, mode);
+}
+
+int tinyvoice_get_power_mode(const tinyasr_models *m) {
+    if (!m) return TV_POWER_BALANCED;
+    return tv_pool_get_power_mode(m->pool);
 }
 
 const char *tinyasr_lang(const tinyasr_models *m, uint32_t i) {
@@ -36,8 +41,7 @@ void tinyasr_set_threads(tinyasr_models *m, uint32_t threads) {
     tv_pool_set_threads(m->pool, threads);
 }
 
-void tinyasr_set_parallel_for(tinyasr_models *m, tinyasr_parallel_for parallel_for,
-                              void *user, uint32_t threads) {
+void tinyasr_set_parallel_for(tinyasr_models *m, tinyasr_parallel_for parallel_for, void *user, uint32_t threads) {
     if (!m) return;
     tv_pool_set_callback(m->pool, parallel_for, user, threads);
 }
@@ -128,10 +132,12 @@ static void append_samples(float **buf, size_t *len, size_t *cap, const float *p
     *len += n;
 }
 
-tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang,
-                                     double (*clock_fn)(void), uint32_t beam,
+tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang, double (*clock_fn)(void), uint32_t beam,
                                      int low_cpu, char *err, size_t err_len) {
-    if (!m) { tv_set_err(err, err_len, "models is NULL"); return NULL; }
+    if (!m) {
+        tv_set_err(err, err_len, "models is NULL");
+        return NULL;
+    }
     int li = tv_find_lang(m, lang, err, err_len);
     if (li < 0) return NULL;
     tinyasr_session *s = (tinyasr_session *)tv_calloc(1, sizeof(*s));
@@ -163,7 +169,8 @@ tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang,
         return NULL;
     }
     s->vad_skip_enabled = 1;
-    s->second_pass_enabled = 1;
+    /* Low-end phones keep the streaming encoder result on commit instead of a second full pass. */
+    s->second_pass_enabled = s->low_cpu ? 0 : 1;
     s->punctuate_enabled = 1;
     return s;
 }
@@ -215,8 +222,7 @@ static void session_rebuild_graph(tinyasr_session *s) {
     if (s->vocab) s->ctx_graph = tv_vocab_build_graph(s->vocab, s->m, s->lang);
 }
 
-void tinyasr_session_set_context(tinyasr_session *s, const char *title,
-                                 const char *description, const char *caption,
+void tinyasr_session_set_context(tinyasr_session *s, const char *title, const char *description, const char *caption,
                                  float score) {
     if (!s) return;
     tv_ctx_free(s->ctx_graph);
@@ -308,10 +314,10 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
                 s->zap_feat_frames = (size_t)win;
             } else {
                 size_t add = (size_t)step;
-                s->zap_feats = (float *)tv_xrealloc(s->zap_feats, (s->zap_feat_frames + add) * TV_FBANK_BINS * sizeof(float));
+                s->zap_feats =
+                    (float *)tv_xrealloc(s->zap_feats, (s->zap_feat_frames + add) * TV_FBANK_BINS * sizeof(float));
                 memcpy(s->zap_feats + s->zap_feat_frames * TV_FBANK_BINS,
-                       chunk_feats + (size_t)(win - step) * TV_FBANK_BINS,
-                       add * TV_FBANK_BINS * sizeof(float));
+                       chunk_feats + (size_t)(win - step) * TV_FBANK_BINS, add * TV_FBANK_BINS * sizeof(float));
                 s->zap_feat_frames += add;
                 if ((int)s->zap_feat_frames > max_f) {
                     size_t drop = s->zap_feat_frames - (size_t)max_f;
@@ -321,8 +327,7 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
                 }
             }
             int zte = 0;
-            float *zenc = tv_zap_encode(m, s->zap_feats, (int)s->zap_feat_frames, s->lang,
-                                        m->chunk, m->left, &zte);
+            float *zenc = tv_zap_encode(m, s->zap_feats, (int)s->zap_feat_frames, s->lang, m->chunk, m->left, &zte);
             int out_step = m->chunk / 2;
             if (out_step < 1) out_step = 1;
             int zs = 0, ze = 0;
@@ -334,8 +339,8 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
             }
             free(zenc);
         } else {
-            enc = tv_encode_chunk(m, s->feats + off * TV_FBANK_BINS, win, s->lang,
-                                  s->embed_cache, s->states, &s->processed, &s->arena, &te);
+            enc = tv_encode_chunk(m, s->feats + off * TV_FBANK_BINS, win, s->lang, s->embed_cache, s->states,
+                                  &s->processed, &s->arena, &te);
         }
         int nt = 0;
         tv_token *toks = enc ? tv_decode_greedy_ctx(m, enc, te, s->lang, &s->dec, frame0, s->ctx_graph, &nt) : NULL;
@@ -374,8 +379,7 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
                        TV_FBANK_BINS * sizeof(float));
             }
             int te = 0;
-            float *enc = tv_encode_chunk_speculative(m, pad_feats, spec_win, s->lang,
-                                                     s->embed_cache, s->states,
+            float *enc = tv_encode_chunk_speculative(m, pad_feats, spec_win, s->lang, s->embed_cache, s->states,
                                                      s->processed, &s->arena, &te);
             tv_arena_maybe_free(&s->arena, pad_feats);
             if (enc && te > 0) {
@@ -388,7 +392,10 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
                 int same_as_prev = (nt == s->n_prev_tail && nt > 0 && s->prev_tail_toks);
                 if (same_as_prev) {
                     for (int ti = 0; ti < nt; ti++) {
-                        if (toks[ti].id != s->prev_tail_toks[ti].id) { same_as_prev = 0; break; }
+                        if (toks[ti].id != s->prev_tail_toks[ti].id) {
+                            same_as_prev = 0;
+                            break;
+                        }
                     }
                 }
                 if (nt > 0 && !same_as_prev) {
@@ -415,8 +422,7 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
         if (drop >= s->feat_frames) {
             s->feat_frames = 0;
         } else {
-            memmove(s->feats, s->feats + drop * TV_FBANK_BINS,
-                    (s->feat_frames - drop) * TV_FBANK_BINS * sizeof(float));
+            memmove(s->feats, s->feats + drop * TV_FBANK_BINS, (s->feat_frames - drop) * TV_FBANK_BINS * sizeof(float));
             s->feat_frames -= drop;
         }
         s->feat0 = f0;
@@ -495,7 +501,8 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
             free(enc);
         }
         int nw = 0;
-        tv_word *ws = tv_tokens_to_words(m, s->open_toks, s->n_open, s->lang, 0.0f, 1, s->punctuate_enabled ? 0 : 1, &nw);
+        tv_word *ws =
+            tv_tokens_to_words(m, s->open_toks, s->n_open, s->lang, 0.0f, 1, s->punctuate_enabled ? 0 : 1, &nw);
         if (s->vocab) nw = tv_vocab_rewrite_words(s->vocab, m->langs[s->lang].code, ws, nw);
         if (s->punctuate_enabled) tv_punctuate_words(m, s->lang, ws, nw, 1);
         char *wjson = tv_words_to_json_array(ws, nw);
@@ -528,7 +535,8 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
             wjson = tv_words_to_json_array(ws, nw);
             tv_words_free(ws, nw);
         } else {
-            wjson = (char *)tv_malloc(3); strcpy(wjson, "[]");
+            wjson = (char *)tv_malloc(3);
+            strcpy(wjson, "[]");
         }
         char *tjson = NULL;
         if (s->n_tail > 0) {
@@ -537,7 +545,8 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
             tjson = tv_words_to_json_array(tws, ntw);
             tv_words_free(tws, ntw);
         } else {
-            tjson = (char *)tv_malloc(3); strcpy(tjson, "[]");
+            tjson = (char *)tv_malloc(3);
+            strcpy(tjson, "[]");
         }
         size_t sz = strlen(wjson) + strlen(tjson) + 64;
         s->last_json = (char *)tv_malloc(sz);
@@ -601,9 +610,11 @@ struct tinyasr_file {
     int punctuate_enabled;
 };
 
-tinyasr_file *tinyasr_file_new(const tinyasr_models *m, const char *lang,
-                               uint32_t beam, char *err, size_t err_len) {
-    if (!m) { tv_set_err(err, err_len, "models is NULL"); return NULL; }
+tinyasr_file *tinyasr_file_new(const tinyasr_models *m, const char *lang, uint32_t beam, char *err, size_t err_len) {
+    if (!m) {
+        tv_set_err(err, err_len, "models is NULL");
+        return NULL;
+    }
     int li = tv_find_lang(m, lang, err, err_len);
     if (li < 0) return NULL;
     tinyasr_file *f = (tinyasr_file *)tv_calloc(1, sizeof(*f));
@@ -614,8 +625,8 @@ tinyasr_file *tinyasr_file_new(const tinyasr_models *m, const char *lang,
     return f;
 }
 
-void tinyasr_file_set_context(tinyasr_file *f, const char *title,
-                              const char *description, const char *caption, float score) {
+void tinyasr_file_set_context(tinyasr_file *f, const char *title, const char *description, const char *caption,
+                              float score) {
     if (!f) return;
     tv_ctx_free(f->ctx_graph);
     f->ctx_graph = tv_ctx_from_sources(f->m, f->lang, title, description, caption, score);
@@ -654,7 +665,10 @@ const char *tinyasr_file_next(tinyasr_file *f) {
     const size_t max_win = 25 * TV_SAMPLE_RATE; /* 25s bounded chunk for long recordings */
     size_t avail = f->len - f->cursor;
     if (!f->finished && avail < max_win) return NULL;
-    if (avail == 0) { f->emitted = 1; return NULL; }
+    if (avail == 0) {
+        f->emitted = 1;
+        return NULL;
+    }
 
     size_t take = avail < max_win ? avail : max_win;
     float t0 = (float)f->cursor / (float)TV_SAMPLE_RATE;

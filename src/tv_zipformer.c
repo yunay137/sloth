@@ -51,7 +51,9 @@ static void apply_bypass(const float *orig, float *x, const float *scale, int ro
             _mm256_storeu_ps(xrow + c, _mm256_fmadd_ps(_mm256_sub_ps(xv, o), sc, o));
         }
 #endif
-        for (; c < d; c++) { xrow[c] = orow[c] + (xrow[c] - orow[c]) * scale[c]; }
+        for (; c < d; c++) {
+            xrow[c] = orow[c] + (xrow[c] - orow[c]) * scale[c];
+        }
     }
 }
 
@@ -81,7 +83,9 @@ static float *cat_cache(float **cache, size_t cache_len, const float *new_data, 
     float *all = arena ? tv_arena_alloc_f32(arena, total) : (float *)tv_malloc(total * sizeof(float));
     memcpy(all, *cache, cache_len * sizeof(float));
     memcpy(all + cache_len, new_data, new_len * sizeof(float));
-    if (mutate) { memcpy(*cache, all + (total - cache_len), cache_len * sizeof(float)); }
+    if (mutate) {
+        memcpy(*cache, all + (total - cache_len), cache_len * sizeof(float));
+    }
     return all;
 }
 
@@ -379,7 +383,9 @@ static float *attn_weights_apply(const tv_attn_wts *aw, const float *x, int t, t
                 for (int hh = 0; hh < h; hh++) {
                     float *dst = pt_buf + (size_t)hh * pd * np;
                     for (int n = 0; n < np; n++) {
-                        for (int cc = 0; cc < pd; cc++) { dst[cc * np + n] = p[(size_t)n * h * pd + hh * pd + cc]; }
+                        for (int cc = 0; cc < pd; cc++) {
+                            dst[cc * np + n] = p[(size_t)n * h * pd + hh * pd + cc];
+                        }
                     }
                 }
                 *slot_ptr = pt_buf;
@@ -557,7 +563,9 @@ static void conv_add_to(const tv_conv_mod *cm, float *x, int t, float **cache, i
     tv_linear_apply(&cm->inp, x, t, z, pool);
 
     float *g = arena ? tv_arena_alloc_f32(arena, (size_t)t * d) : (float *)tv_malloc((size_t)t * d * sizeof(float));
-    for (int i = 0; i < t; i++) { tv_sigmoid_mul_inplace(z + (size_t)i * 2 * d, d, g + (size_t)i * d); }
+    for (int i = 0; i < t; i++) {
+        tv_sigmoid_mul_inplace(z + (size_t)i * 2 * d, d, g + (size_t)i * d);
+    }
     if (arena) tv_arena_maybe_free(arena, z);
     else free(z);
 
@@ -793,7 +801,11 @@ static float *embed_convs(const tinyasr_models *m, const float *feats, int t, in
 }
 
 float *tv_encode_full(const tinyasr_models *m, const float *feats, int t, int lang, int *out_te) {
-    if (m && m->is_zap) return tv_zap_encode(m, feats, t, lang, 0, 0, out_te);
+    if (!m) {
+        if (out_te) *out_te = 0;
+        return NULL;
+    }
+    if (m->is_zap) return tv_zap_encode(m, feats, t, lang, 0, 0, out_te);
     int tc = 0;
     float *rows = embed_convs(m, feats, t, 3, &tc);
     if (tc <= 0) {

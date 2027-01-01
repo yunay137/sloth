@@ -8,7 +8,8 @@ import app.sloth.device.AdaptiveConfig
 import app.sloth.device.DeviceProfile
 import app.sloth.device.PowerStateMonitor
 import app.sloth.packs.LanguagePackStore
-import app.sloth.punct.PlaceholderPunctuator
+import app.sloth.learn.EditLearner
+import app.sloth.punct.EnginePunctuator
 import app.sloth.punct.Punctuator
 import dev.tinyvoice.TinyVoiceEngine
 import dev.tinyvoice.TinyVoiceTranscriber
@@ -19,7 +20,7 @@ class DictationController(
     private val onError: (String) -> Unit,
     private val onStopped: (String) -> Unit,
     private val onProfileChanged: ((AdaptiveConfig) -> Unit)? = null,
-    private val punctuator: Punctuator = PlaceholderPunctuator()
+    private val punctuator: Punctuator = EnginePunctuator()
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val composer = StreamingComposer()
@@ -66,6 +67,10 @@ class DictationController(
                 silenceAutoStopMs = config.silenceAutoStopMs,
                 useAudioEffects = config.useAudioEffects,
                 contextHint = contextHint?.takeLast(160),
+                appTitle = contextHint?.substringBefore(' ')?.take(80),
+                vocabPaths = vocabFiles(context),
+                learnedPairs = EditLearner.load(context),
+                secondPass = !config.lowCpu,
                 appContext = context.applicationContext,
                 onError = { msg -> main.post { onError(msg) } },
                 onAutoStopped = { main.post { handleAutoStopped(lang) } },
@@ -183,6 +188,26 @@ class DictationController(
         if (restored != lastVisible) {
             lastVisible = restored
             onVisibleText(restored, false)
+        }
+    }
+
+    companion object {
+        fun vocabFiles(context: Context): List<String> {
+            val dir = java.io.File(context.filesDir, "vocab").apply { mkdirs() }
+            val names = listOf("apps-tech-v1.tvocab", "names-v1.tvocab")
+            val out = ArrayList<String>()
+            for (name in names) {
+                val dest = java.io.File(dir, name)
+                if (!dest.isFile) {
+                    runCatching {
+                        context.assets.open("vocab/$name").use { input ->
+                            dest.outputStream().use { output -> input.copyTo(output) }
+                        }
+                    }
+                }
+                if (dest.isFile) out += dest.absolutePath
+            }
+            return out
         }
     }
 }

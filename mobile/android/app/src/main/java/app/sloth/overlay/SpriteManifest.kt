@@ -58,13 +58,13 @@ object SpriteManifestLoader {
     }
 
     fun placeholder(): SpriteManifest = SpriteManifest(
-        sheet = "creature_sheet",
-        frameWidth = 16,
-        frameHeight = 16,
+        sheet = "sloth_builder_hammer_24",
+        frameWidth = 24,
+        frameHeight = 24,
         clips = mapOf(
-            "idle" to SpriteClip("idle", listOf(0), 90),
-            "build" to SpriteClip("build", listOf(1, 2, 3, 4), 90)
+            "idle" to SpriteClip("idle", listOf(0), 120),
+            "build" to SpriteClip("build", listOf(0, 1, 2, 3), 80)
         ),
-        star = "star_bright"
+        star = "sloth_star_trail"
     )
 }

@@ -11,7 +11,7 @@ set -euo pipefail
 #   ANDROID_HOME      (default: $HOME/Android/Sdk)
 #   ANDROID_API_LEVEL (default: 35)
 #   ANDROID_BUILD_TOOLS (default: 35.0.0)
-#   ANDROID_NDK_VER   (default: 27.2.12479018)
+#   ANDROID_NDK_VER   (default: 26.3.11579264)
 #   ANDROID_CMAKE_VER (default: 3.22.1)
 
 WITH_EMULATOR=0
@@ -22,7 +22,7 @@ fi
 ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 API_LEVEL="${ANDROID_API_LEVEL:-35}"
 BUILD_TOOLS="${ANDROID_BUILD_TOOLS:-35.0.0}"
-NDK_VER="${ANDROID_NDK_VER:-27.2.12479018}"
+NDK_VER="${ANDROID_NDK_VER:-26.3.11579264}"
 CMAKE_VER="${ANDROID_CMAKE_VER:-3.22.1}"
 CMDLINE_ZIP="commandlinetools-linux-11076708_latest.zip"
 CMDLINE_URL="https://dl.google.com/android/repository/${CMDLINE_ZIP}"

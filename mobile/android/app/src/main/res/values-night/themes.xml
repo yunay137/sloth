@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Sloth" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/sloth_primary</item>
+        <item name="colorOnPrimary">@color/sloth_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/sloth_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/sloth_onPrimaryContainer</item>
+        <item name="colorSecondary">@color/sloth_secondary</item>
+        <item name="colorOnSecondary">@color/sloth_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/sloth_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/sloth_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/sloth_tertiary</item>
+        <item name="colorOnTertiary">@color/sloth_onTertiary</item>
+        <item name="colorError">@color/sloth_error</item>
+        <item name="colorOnError">@color/sloth_onError</item>
+        <item name="android:colorBackground">@color/sloth_background</item>
+        <item name="colorSurface">@color/sloth_surface</item>
+        <item name="colorOnSurface">@color/sloth_onSurface</item>
+        <item name="colorSurfaceVariant">@color/sloth_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/sloth_onSurfaceVariant</item>
+        <item name="colorOutline">@color/sloth_outline</item>
+        <item name="colorOutlineVariant">@color/sloth_outlineVariant</item>
+        <item name="android:navigationBarColor">@color/sloth_surface</item>
+        <item name="android:statusBarColor">@color/sloth_surface</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

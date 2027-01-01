@@ -73,14 +73,51 @@ Hindi/Marathi also expose dual-script codes: `hi` / `mr` may keep English words 
 
 The host app lives in `mobile/android/`. It is **not** an IME. A floating sloth bubble appears above the system keyboard when an editable field is focused.
 
+#### Build the APK
+
+Required toolchain:
+
+- JDK 17
+- Android SDK Platform 35 and Build-Tools 35.0.0
+- Android NDK `26.3.11579264`
+- CMake 3.22.1
+- Gradle 8.9 (via the wrapper)
+
 ```bash
-export ANDROID_HOME=$HOME/Android/Sdk
-./mobile/android/setup_android_kit.sh
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+# Optional first-time SDK install (writes nothing into the repo):
+#   ./mobile/android/setup_android_kit.sh
+# Then create mobile/android/local.properties with:
+#   sdk.dir=/absolute/path/to/Android/Sdk
+
+cd mobile/android
+./gradlew testDebugUnitTest assembleRelease
+```
+
+The release APK is written to `mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk` unless a signing config is added. Install a debug build with:
+
+```bash
 cd mobile/android && ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-**minSdk 26** covers notification channels and `TYPE_ACCESSIBILITY_OVERLAY` (API 22+) while still reaching older low-end phones. The APK ships `armeabi-v7a`, `arm64-v8a`, and `x86_64`. Models are imported, not bundled.
+**minSdk 26** covers notification channels and `TYPE_ACCESSIBILITY_OVERLAY` (API 22+) while still reaching older low-end phones. The APK ships `arm64-v8a` and `x86_64`. Models are imported or downloaded, not bundled.
+
+#### Fetch model packs
+
+The app can download the official English and Hindi packs on first run. To fetch them yourself:
+
+```bash
+mkdir -p models
+curl -L -o models/en-es-it-pt.tzf.gz \
+  https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-es-it-pt.tzf.gz
+curl -L -o models/hi-mr-ur.tzf.gz \
+  https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/hi-mr-ur.tzf.gz
+gzip -dk models/en-es-it-pt.tzf.gz models/hi-mr-ur.tzf.gz
+```
+
+Then import the `.tzf` or `.tzf.gz` file from the Sloth home screen. Other Indic packs on the same Hugging Face repo include `bn.tzf.gz`, `gu-bn-pa-si-or-as.tzf.gz`, and `ta-te-kn-ml.tzf.gz`.
 
 #### Setup
 1. Open Sloth and allow the microphone.
@@ -110,7 +147,7 @@ Official download URLs:
 #### Insertion and limits
 Text is written with `ACTION_SET_TEXT`, falling back to paste. Existing text and cursor position are preserved. Password fields are skipped. Some apps block accessibility or ignore `SET_TEXT`. Keyboard detection uses accessibility window type `TYPE_INPUT_METHOD`. WebViews and custom editors may not expose a cursor, so the creature falls back to field bounds.
 
-Live partials replace the previous partial span. Committed text is appended once. A placeholder `Punctuator` adds light casing and a terminal stop until the engine punctuation module lands.
+Live partials replace the previous partial span. Committed text is appended once. Final transcripts go through the engine punctuator.
 
 #### Notes handoff
 Android has no universal notes app. On API 34+ the widget tries `ACTION_CREATE_NOTE`. Otherwise it shares to a notes package chosen once in the host app, or opens the share sheet.

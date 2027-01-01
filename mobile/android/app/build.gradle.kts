@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "app.sloth"
     compileSdk = 35
-    ndkVersion = "27.2.12479018"
+    ndkVersion = "26.3.11579264"
 
     defaultConfig {
         applicationId = "app.sloth"
@@ -16,7 +16,7 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
         externalNativeBuild {
             cmake {
@@ -76,8 +76,16 @@ val copyBridge = tasks.register<Copy>("copyTinyVoiceBridge") {
     from(file("../TinyVoiceBridge.kt"), file("../TinyVoiceEngine.kt"))
     into(layout.buildDirectory.dir("generated/tinyvoice/dev/tinyvoice"))
 }
+
+val copyVocab = tasks.register<Copy>("copyVocabAssets") {
+    from(rootProject.file("../../vocab")) {
+        include("apps-tech-v1.tvocab", "names-v1.tvocab")
+    }
+    into(layout.projectDirectory.dir("src/main/assets/vocab"))
+}
 tasks.named("preBuild") {
     dependsOn(copyBridge)
+    dependsOn(copyVocab)
 }
 
 dependencies {

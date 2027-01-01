@@ -64,14 +64,20 @@ static int jparse_string(jparse *j, char **out) {
             else if (e == 'n') c = '\n';
             else if (e == 't') c = '\t';
             else if (e == 'r') c = '\r';
-            else { free(s); return 0; }
+            else {
+                free(s);
+                return 0;
+            }
         } else if (c < 0x20) {
             free(s);
             return 0;
         }
         if (n + 1 >= cap) {
             cap *= 2;
-            if (!tv_realloc((void **)&s, cap)) { free(s); return 0; }
+            if (!tv_realloc((void **)&s, cap)) {
+                free(s);
+                return 0;
+            }
         }
         s[n++] = (char)c;
     }
@@ -93,16 +99,31 @@ static int jparse_value(jparse *j, jval *out) {
         j->p++;
         j->depth++;
         jskip(j);
-        if (j->p < j->end && *j->p == '}') { j->p++; j->depth--; return 1; }
+        if (j->p < j->end && *j->p == '}') {
+            j->p++;
+            j->depth--;
+            return 1;
+        }
         for (;;) {
             jskip(j);
             char *key = NULL;
-            if (!jparse_string(j, &key)) { free(key); return 0; }
+            if (!jparse_string(j, &key)) {
+                free(key);
+                return 0;
+            }
             jskip(j);
-            if (j->p >= j->end || *j->p != ':') { free(key); return 0; }
+            if (j->p >= j->end || *j->p != ':') {
+                free(key);
+                return 0;
+            }
             j->p++;
             jval *child = (jval *)tv_calloc(1, sizeof(jval));
-            if (!jparse_value(j, child)) { free(key); jfree(child); free(child); return 0; }
+            if (!jparse_value(j, child)) {
+                free(key);
+                jfree(child);
+                free(child);
+                return 0;
+            }
             int n = out->nitems + 1;
             if (!tv_realloc((void **)&out->keys, (size_t)n * sizeof(char *)) ||
                 !tv_realloc((void **)&out->items, (size_t)n * sizeof(jval *))) {
@@ -115,8 +136,15 @@ static int jparse_value(jparse *j, jval *out) {
             out->items[out->nitems] = child;
             out->nitems = n;
             jskip(j);
-            if (j->p < j->end && *j->p == ',') { j->p++; continue; }
-            if (j->p < j->end && *j->p == '}') { j->p++; j->depth--; return 1; }
+            if (j->p < j->end && *j->p == ',') {
+                j->p++;
+                continue;
+            }
+            if (j->p < j->end && *j->p == '}') {
+                j->p++;
+                j->depth--;
+                return 1;
+            }
             return 0;
         }
     }
@@ -125,10 +153,18 @@ static int jparse_value(jparse *j, jval *out) {
         j->p++;
         j->depth++;
         jskip(j);
-        if (j->p < j->end && *j->p == ']') { j->p++; j->depth--; return 1; }
+        if (j->p < j->end && *j->p == ']') {
+            j->p++;
+            j->depth--;
+            return 1;
+        }
         for (;;) {
             jval *child = (jval *)tv_calloc(1, sizeof(jval));
-            if (!jparse_value(j, child)) { jfree(child); free(child); return 0; }
+            if (!jparse_value(j, child)) {
+                jfree(child);
+                free(child);
+                return 0;
+            }
             int n = out->nitems + 1;
             if (!tv_realloc((void **)&out->items, (size_t)n * sizeof(jval *))) {
                 jfree(child);
@@ -138,8 +174,15 @@ static int jparse_value(jparse *j, jval *out) {
             out->items[out->nitems] = child;
             out->nitems = n;
             jskip(j);
-            if (j->p < j->end && *j->p == ',') { j->p++; continue; }
-            if (j->p < j->end && *j->p == ']') { j->p++; j->depth--; return 1; }
+            if (j->p < j->end && *j->p == ',') {
+                j->p++;
+                continue;
+            }
+            if (j->p < j->end && *j->p == ']') {
+                j->p++;
+                j->depth--;
+                return 1;
+            }
             return 0;
         }
     }
@@ -151,9 +194,23 @@ static int jparse_value(jparse *j, jval *out) {
         j->p = end;
         return 1;
     }
-    if (j->end - j->p >= 4 && memcmp(j->p, "true", 4) == 0) { out->t = J_BOOL; out->n = 1; j->p += 4; return 1; }
-    if (j->end - j->p >= 5 && memcmp(j->p, "false", 5) == 0) { out->t = J_BOOL; out->n = 0; j->p += 5; return 1; }
-    if (j->end - j->p >= 4 && memcmp(j->p, "null", 4) == 0) { out->t = J_NULL; j->p += 4; return 1; }
+    if (j->end - j->p >= 4 && memcmp(j->p, "true", 4) == 0) {
+        out->t = J_BOOL;
+        out->n = 1;
+        j->p += 4;
+        return 1;
+    }
+    if (j->end - j->p >= 5 && memcmp(j->p, "false", 5) == 0) {
+        out->t = J_BOOL;
+        out->n = 0;
+        j->p += 5;
+        return 1;
+    }
+    if (j->end - j->p >= 4 && memcmp(j->p, "null", 4) == 0) {
+        out->t = J_NULL;
+        j->p += 4;
+        return 1;
+    }
     return 0;
 }
 
@@ -221,12 +278,22 @@ static int resolve_pack_dir(const char *path, char *dir, size_t dir_len, char *m
 static char *read_file_limited(const char *path, size_t max, size_t *out_n) {
     FILE *fp = fopen(path, "rb");
     if (!fp) return NULL;
-    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return NULL; }
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        fclose(fp);
+        return NULL;
+    }
     long sz = ftell(fp);
-    if (sz < 0 || (size_t)sz > max) { fclose(fp); return NULL; }
+    if (sz < 0 || (size_t)sz > max) {
+        fclose(fp);
+        return NULL;
+    }
     rewind(fp);
     char *buf = (char *)tv_malloc((size_t)sz + 1);
-    if (fread(buf, 1, (size_t)sz, fp) != (size_t)sz) { free(buf); fclose(fp); return NULL; }
+    if (fread(buf, 1, (size_t)sz, fp) != (size_t)sz) {
+        free(buf);
+        fclose(fp);
+        return NULL;
+    }
     fclose(fp);
     buf[sz] = '\0';
     if (out_n) *out_n = (size_t)sz;
@@ -240,12 +307,22 @@ static uint32_t rd_u32(const uint8_t *p) {
 
 int tinyvoice_tzf_probe(const char *path, tinyvoice_tzf_info *out, char *err, size_t err_len) {
     if (err && err_len) err[0] = '\0';
-    if (!path || !out) { tv_set_err(err, err_len, "tzf probe: missing argument"); return 0; }
+    if (!path || !out) {
+        tv_set_err(err, err_len, "tzf probe: missing argument");
+        return 0;
+    }
     memset(out, 0, sizeof(*out));
     FILE *fp = fopen(path, "rb");
-    if (!fp) { tv_set_err(err, err_len, "tzf probe: cannot open file"); return 0; }
+    if (!fp) {
+        tv_set_err(err, err_len, "tzf probe: cannot open file");
+        return 0;
+    }
     uint8_t hdr[8];
-    if (fread(hdr, 1, 8, fp) != 8) { fclose(fp); tv_set_err(err, err_len, "tzf probe: truncated header"); return 0; }
+    if (fread(hdr, 1, 8, fp) != 8) {
+        fclose(fp);
+        tv_set_err(err, err_len, "tzf probe: truncated header");
+        return 0;
+    }
     if (memcmp(hdr, "TZF", 3) != 0 || hdr[3] < '1' || hdr[3] > '7') {
         fclose(fp);
         tv_set_err(err, err_len, "tzf probe: unsupported magic");
@@ -253,18 +330,34 @@ int tinyvoice_tzf_probe(const char *path, tinyvoice_tzf_info *out, char *err, si
     }
     out->tzf_version = hdr[3] - '0';
     uint32_t n_cfg = rd_u32(hdr + 4);
-    if (n_cfg > 4096) { fclose(fp); tv_set_err(err, err_len, "tzf probe: bad config count"); return 0; }
+    if (n_cfg > 4096) {
+        fclose(fp);
+        tv_set_err(err, err_len, "tzf probe: bad config count");
+        return 0;
+    }
     int32_t arch = 0, n_langs = 0;
     for (uint32_t i = 0; i < n_cfg; i++) {
         uint8_t lb[2];
-        if (fread(lb, 1, 2, fp) != 2) { fclose(fp); tv_set_err(err, err_len, "tzf probe: truncated config"); return 0; }
+        if (fread(lb, 1, 2, fp) != 2) {
+            fclose(fp);
+            tv_set_err(err, err_len, "tzf probe: truncated config");
+            return 0;
+        }
         uint16_t ln = rd_u16(lb);
         char key[128];
-        if (ln >= sizeof(key)) { fseek(fp, ln, SEEK_CUR); }
-        else if (fread(key, 1, ln, fp) != ln) { fclose(fp); tv_set_err(err, err_len, "tzf probe: truncated config key"); return 0; }
-        else key[ln] = '\0';
+        if (ln >= sizeof(key)) {
+            fseek(fp, ln, SEEK_CUR);
+        } else if (fread(key, 1, ln, fp) != ln) {
+            fclose(fp);
+            tv_set_err(err, err_len, "tzf probe: truncated config key");
+            return 0;
+        } else key[ln] = '\0';
         uint8_t vb[4];
-        if (fread(vb, 1, 4, fp) != 4) { fclose(fp); tv_set_err(err, err_len, "tzf probe: truncated config value"); return 0; }
+        if (fread(vb, 1, 4, fp) != 4) {
+            fclose(fp);
+            tv_set_err(err, err_len, "tzf probe: truncated config value");
+            return 0;
+        }
         int32_t val;
         memcpy(&val, vb, 4);
         if (ln < sizeof(key)) {
@@ -275,28 +368,56 @@ int tinyvoice_tzf_probe(const char *path, tinyvoice_tzf_info *out, char *err, si
     snprintf(out->arch, sizeof(out->arch), "%s", arch == 1 ? "zapformer" : "zipformer");
     if (out->tzf_version >= 3) {
         uint8_t nb[4];
-        if (fread(nb, 1, 4, fp) != 4) { fclose(fp); tv_set_err(err, err_len, "tzf probe: truncated text count"); return 0; }
+        if (fread(nb, 1, 4, fp) != 4) {
+            fclose(fp);
+            tv_set_err(err, err_len, "tzf probe: truncated text count");
+            return 0;
+        }
         uint32_t n_txt = rd_u32(nb);
-        if (n_txt > 4096) { fclose(fp); tv_set_err(err, err_len, "tzf probe: bad text count"); return 0; }
+        if (n_txt > 4096) {
+            fclose(fp);
+            tv_set_err(err, err_len, "tzf probe: bad text count");
+            return 0;
+        }
         for (uint32_t i = 0; i < n_txt; i++) {
             uint8_t lb[2];
-            if (fread(lb, 1, 2, fp) != 2) { fclose(fp); tv_set_err(err, err_len, "tzf probe: truncated text"); return 0; }
+            if (fread(lb, 1, 2, fp) != 2) {
+                fclose(fp);
+                tv_set_err(err, err_len, "tzf probe: truncated text");
+                return 0;
+            }
             uint16_t klen = rd_u16(lb);
             char key[64] = {0};
             if (klen < sizeof(key)) {
-                if (fread(key, 1, klen, fp) != klen) { fclose(fp); tv_set_err(err, err_len, "tzf probe: truncated text key"); return 0; }
+                if (fread(key, 1, klen, fp) != klen) {
+                    fclose(fp);
+                    tv_set_err(err, err_len, "tzf probe: truncated text key");
+                    return 0;
+                }
                 key[klen] = '\0';
             } else if (fseek(fp, klen, SEEK_CUR) != 0) {
-                fclose(fp); tv_set_err(err, err_len, "tzf probe: truncated text key"); return 0;
+                fclose(fp);
+                tv_set_err(err, err_len, "tzf probe: truncated text key");
+                return 0;
             }
-            if (fread(lb, 1, 2, fp) != 2) { fclose(fp); tv_set_err(err, err_len, "tzf probe: truncated text"); return 0; }
+            if (fread(lb, 1, 2, fp) != 2) {
+                fclose(fp);
+                tv_set_err(err, err_len, "tzf probe: truncated text");
+                return 0;
+            }
             uint16_t vlen = rd_u16(lb);
             char val[64] = {0};
             if (vlen < sizeof(val)) {
-                if (fread(val, 1, vlen, fp) != vlen) { fclose(fp); tv_set_err(err, err_len, "tzf probe: truncated text value"); return 0; }
+                if (fread(val, 1, vlen, fp) != vlen) {
+                    fclose(fp);
+                    tv_set_err(err, err_len, "tzf probe: truncated text value");
+                    return 0;
+                }
                 val[vlen] = '\0';
             } else if (fseek(fp, vlen, SEEK_CUR) != 0) {
-                fclose(fp); tv_set_err(err, err_len, "tzf probe: truncated text value"); return 0;
+                fclose(fp);
+                tv_set_err(err, err_len, "tzf probe: truncated text value");
+                return 0;
             }
             if (strcmp(key, "arch") == 0 && val[0]) {
                 snprintf(out->arch, sizeof(out->arch), "%s", val);
@@ -314,7 +435,10 @@ int tinyvoice_tzf_probe(const char *path, tinyvoice_tzf_info *out, char *err, si
 }
 
 static void copy_field(char *dst, size_t n, const char *src) {
-    if (!src) { dst[0] = '\0'; return; }
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
     snprintf(dst, n, "%s", src);
 }
 
@@ -328,17 +452,22 @@ int tinyvoice_pack_validate(const char *pack_path, tinyvoice_pack_info *out, cha
     }
     size_t json_n = 0;
     char *json = read_file_limited(manifest, TV_PACK_JSON_MAX, &json_n);
-    if (!json) { tv_set_err(err, err_len, "pack: cannot read pack.json"); return 0; }
-    jparse jp = { json, json + json_n, 0 };
+    if (!json) {
+        tv_set_err(err, err_len, "pack: cannot read pack.json");
+        return 0;
+    }
+    jparse jp = {json, json + json_n, 0};
     jval root;
     if (!jparse_value(&jp, &root) || root.t != J_OBJ) {
-        free(json); jfree(&root);
+        free(json);
+        jfree(&root);
         tv_set_err(err, err_len, "pack: pack.json is not a JSON object");
         return 0;
     }
     jskip(&jp);
     if (jp.p != jp.end) {
-        free(json); jfree(&root);
+        free(json);
+        jfree(&root);
         tv_set_err(err, err_len, "pack: trailing data in pack.json");
         return 0;
     }
@@ -346,7 +475,8 @@ int tinyvoice_pack_validate(const char *pack_path, tinyvoice_pack_info *out, cha
     const char *fmt = jstr(&root, "format");
     uint64_t fmt_ver = 0;
     if (!fmt || strcmp(fmt, "sloth-langpack") != 0 || !jnum_u64(&root, "format_version", &fmt_ver) || fmt_ver != 1) {
-        free(json); jfree(&root);
+        free(json);
+        jfree(&root);
         tv_set_err(err, err_len, "pack: expected format sloth-langpack version 1");
         return 0;
     }
@@ -355,7 +485,8 @@ int tinyvoice_pack_validate(const char *pack_path, tinyvoice_pack_info *out, cha
     const char *license = jstr(&root, "license");
     const char *kind = jstr(&root, "kind");
     if (!id || !id[0] || !version || !version[0] || !license || !license[0]) {
-        free(json); jfree(&root);
+        free(json);
+        jfree(&root);
         tv_set_err(err, err_len, "pack: id, version, and license are required");
         return 0;
     }
@@ -384,7 +515,8 @@ int tinyvoice_pack_validate(const char *pack_path, tinyvoice_pack_info *out, cha
                 code = L->s;
             }
             if (!code || !code[0] || strlen(code) > 15) {
-                free(json); jfree(&root);
+                free(json);
+                jfree(&root);
                 tv_set_err(err, err_len, "pack: invalid language code");
                 return 0;
             }
@@ -396,7 +528,8 @@ int tinyvoice_pack_validate(const char *pack_path, tinyvoice_pack_info *out, cha
 
     const jval *files = jobj(&root, "files");
     if (!files || files->t != J_ARR || files->nitems < 1 || files->nitems > TV_PACK_MAX_FILES) {
-        free(json); jfree(&root);
+        free(json);
+        jfree(&root);
         tv_set_err(err, err_len, "pack: files must be a non-empty array");
         return 0;
     }
@@ -405,7 +538,8 @@ int tinyvoice_pack_validate(const char *pack_path, tinyvoice_pack_info *out, cha
     for (int i = 0; i < files->nitems; i++) {
         const jval *F = files->items[i];
         if (!F || F->t != J_OBJ) {
-            free(json); jfree(&root);
+            free(json);
+            jfree(&root);
             tv_set_err(err, err_len, "pack: file entry must be an object");
             return 0;
         }
@@ -414,32 +548,37 @@ int tinyvoice_pack_validate(const char *pack_path, tinyvoice_pack_info *out, cha
         const char *sha = jstr(F, "sha256");
         uint64_t expect_size = 0;
         if (!role || !rel || !sha || strlen(sha) != 64 || !jnum_u64(F, "size", &expect_size) || expect_size == 0) {
-            free(json); jfree(&root);
+            free(json);
+            jfree(&root);
             tv_set_err(err, err_len, "pack: each file needs role, path, sha256, and size");
             return 0;
         }
         char full[768];
         if (!join_under(dir, rel, full, sizeof(full))) {
-            free(json); jfree(&root);
+            free(json);
+            jfree(&root);
             tv_set_err(err, err_len, "pack: file path is not a safe relative path");
             return 0;
         }
         uint8_t hash[32];
         uint64_t got_size = 0;
         if (!tv_sha256_file(full, hash, &got_size)) {
-            free(json); jfree(&root);
+            free(json);
+            jfree(&root);
             tv_set_err(err, err_len, "pack: cannot read payload file");
             return 0;
         }
         char hex[65];
         tv_sha256_hex(hash, hex);
         if (got_size != expect_size) {
-            free(json); jfree(&root);
+            free(json);
+            jfree(&root);
             tv_set_err(err, err_len, "pack: file size does not match manifest");
             return 0;
         }
         if (!tv_sha256_hex_equal(hex, sha)) {
-            free(json); jfree(&root);
+            free(json);
+            jfree(&root);
             tv_set_err(err, err_len, "pack: SHA-256 checksum mismatch");
             return 0;
         }
@@ -447,7 +586,8 @@ int tinyvoice_pack_validate(const char *pack_path, tinyvoice_pack_info *out, cha
             tinyvoice_tzf_info tz;
             char perr[160] = {0};
             if (!tinyvoice_tzf_probe(full, &tz, perr, sizeof(perr))) {
-                free(json); jfree(&root);
+                free(json);
+                jfree(&root);
                 tv_set_err(err, err_len, perr[0] ? perr : "pack: ASR file is not a TZF model");
                 return 0;
             }
@@ -457,7 +597,8 @@ int tinyvoice_pack_validate(const char *pack_path, tinyvoice_pack_info *out, cha
             info.tzf_version = tz.tzf_version;
             if (!info.arch[0]) copy_field(info.arch, sizeof(info.arch), tz.arch);
             else if (tz.arch[0] && strcmp(info.arch, tz.arch) != 0) {
-                free(json); jfree(&root);
+                free(json);
+                jfree(&root);
                 tv_set_err(err, err_len, "pack: manifest arch does not match TZF header");
                 return 0;
             }
@@ -473,7 +614,8 @@ int tinyvoice_pack_validate(const char *pack_path, tinyvoice_pack_info *out, cha
             uint8_t mag[4] = {0};
             if (!fp || fread(mag, 1, 4, fp) != 4 || memcmp(mag, "TLID", 4) != 0) {
                 if (fp) fclose(fp);
-                free(json); jfree(&root);
+                free(json);
+                jfree(&root);
                 tv_set_err(err, err_len, "pack: LID file is not a TLID model");
                 return 0;
             }
@@ -504,7 +646,10 @@ int tinyvoice_pack_validate(const char *pack_path, tinyvoice_pack_info *out, cha
 
 int tinyvoice_pack_list(const char *root, tinyvoice_pack_info *out, int cap, char *err, size_t err_len) {
     if (err && err_len) err[0] = '\0';
-    if (!root) { tv_set_err(err, err_len, "pack list: root is NULL"); return -1; }
+    if (!root) {
+        tv_set_err(err, err_len, "pack list: root is NULL");
+        return -1;
+    }
     int n = 0;
     tinyvoice_pack_info tmp;
     char err2[160];
@@ -513,7 +658,10 @@ int tinyvoice_pack_list(const char *root, tinyvoice_pack_info *out, int cap, cha
         return 1;
     }
     DIR *d = opendir(root);
-    if (!d) { tv_set_err(err, err_len, "pack list: cannot open directory"); return -1; }
+    if (!d) {
+        tv_set_err(err, err_len, "pack list: cannot open directory");
+        return -1;
+    }
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL) {
         if (ent->d_name[0] == '.') continue;

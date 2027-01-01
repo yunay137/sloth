@@ -72,20 +72,20 @@ jobs:
           curl -fsSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
           sudo unzip -q /tmp/ndk.zip -d /opt
           echo "ANDROID_NDK_HOME=/opt/android-ndk-r27c" >> "$GITHUB_ENV"
-      - name: Build armeabi-v7a
-        run: |
-          cmake -S mobile/android -B /tmp/ndk-v7a \
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-24 -DCMAKE_BUILD_TYPE=Release
-          cmake --build /tmp/ndk-v7a -j$(nproc)
-          test -f /tmp/ndk-v7a/libtinyvoice.so
       - name: Build arm64-v8a
         run: |
           cmake -S mobile/android -B /tmp/ndk-v8a \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_BUILD_TYPE=Release
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release
           cmake --build /tmp/ndk-v8a -j$(nproc)
           test -f /tmp/ndk-v8a/libtinyvoice.so
+      - name: Build x86_64
+        run: |
+          cmake -S mobile/android -B /tmp/ndk-x86_64 \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/ndk-x86_64 -j$(nproc)
+          test -f /tmp/ndk-x86_64/libtinyvoice.so
 
   android-gradle:
     runs-on: ubuntu-latest
@@ -116,17 +116,25 @@ jobs:
       - name: Set up Android SDK
         if: steps.app.outputs.dir != ''
         uses: android-actions/setup-android@v3
+      - name: Install SDK, NDK, and CMake
+        if: steps.app.outputs.dir != ''
+        run: |
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;26.3.11579264" \
+            "cmake;3.22.1"
       - name: Set up Gradle
         if: steps.app.outputs.dir != ''
         uses: gradle/actions/setup-gradle@v4
-      - name: Assemble debug
+      - name: Unit tests and release APK
         if: steps.app.outputs.dir != ''
         working-directory: ${{ steps.app.outputs.dir }}
         run: |
           if [[ -x ./gradlew ]]; then
-            ./gradlew assembleDebug --stacktrace
+            ./gradlew testDebugUnitTest assembleRelease --stacktrace
           else
-            gradle assembleDebug --stacktrace
+            gradle testDebugUnitTest assembleRelease --stacktrace
           fi
 
   budget:

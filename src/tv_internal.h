@@ -71,7 +71,9 @@ static inline float tv_erf_approx(float x) {
 }
 
 static inline void tv_set_err(char *err, size_t err_len, const char *msg) {
-    if (err && err_len > 0) { snprintf(err, err_len, "%s", msg ? msg : "unknown error"); }
+    if (err && err_len > 0) {
+        snprintf(err, err_len, "%s", msg ? msg : "unknown error");
+    }
 }
 
 static inline void *tv_malloc(size_t n) { return malloc(n ? n : 1); }
@@ -188,7 +190,8 @@ void tv_linear_apply(const tv_linear *l, const float *x, int m, float *y, tv_poo
 void tv_linear_apply_single_thread(const tv_linear *l, const float *x, int m, float *y);
 int tv_compiled_dotprod_available(void);
 int32_t tv_dot_i4g64_neon_dotprod(const uint8_t *wp, const int8_t *xq, int32_t xsum);
-void tv_linear_i4g64_neon_dotprod(const tv_linear *l, const int8_t *xq, const float *xs, const int32_t *xsum, float *y, int m, int n0, int n1);
+void tv_linear_i4g64_neon_dotprod(const tv_linear *l, const int8_t *xq, const float *xs, const int32_t *xsum, float *y,
+                                  int m, int n0, int n1);
 
 /* Vectorized kernels */
 void tv_swoosh_l(float *x, size_t n);
@@ -341,8 +344,8 @@ typedef struct {
 } tv_eou_head;
 
 typedef struct {
-    tv_linear ih;   /* 4H x D, bias = b_ih + b_hh */
-    tv_linear hh;   /* 4H x H */
+    tv_linear ih; /* 4H x D, bias = b_ih + b_hh */
+    tv_linear hh; /* 4H x H */
     tv_linear proj; /* D x H */
     float gate;
     int hidden;
@@ -552,11 +555,11 @@ typedef struct {
     int ctx_len;
     int ctx_cap;
     float *out; /* joiner_dim */
-    float *h;   /* LSTM hidden, or NULL */
-    float *c;   /* LSTM cell, or NULL */
+    float *h; /* LSTM hidden, or NULL */
+    float *c; /* LSTM cell, or NULL */
     int lang;
     int skip; /* TDT: frames of the next chunk already jumped over */
-    int run;  /* TDT: zero-duration tokens in a row */
+    int run; /* TDT: zero-duration tokens in a row */
     uint16_t ctx_state;
 } tv_decoding;
 
@@ -570,8 +573,8 @@ float *tv_load_wav_16k(const char *path, size_t *out_n);
 
 /* Zipformer2 / Zapformer encoder */
 float *tv_encode_full(const tinyasr_models *m, const float *feats, int t, int lang, int *out_te);
-float *tv_zap_encode(const tinyasr_models *m, const float *feats, int t, int lang,
-                     int chunk_size, int left_frames, int *out_te);
+float *tv_zap_encode(const tinyasr_models *m, const float *feats, int t, int lang, int chunk_size, int left_frames,
+                     int *out_te);
 void tv_zap_free(tv_zapformer *z);
 int tv_zap_chunk_slice(int te, int out_step, int *start, int *end);
 tv_stack_state *tv_stream_states_new(const tinyasr_models *m);
@@ -590,24 +593,21 @@ float tv_head_prob(const tinyasr_models *m, const float *enc, int te, const tv_t
 void tv_dec_init(const tinyasr_models *m, tv_decoding *d, int lang);
 void tv_dec_copy(const tinyasr_models *m, const tv_decoding *src, tv_decoding *dst);
 void tv_dec_free(tv_decoding *d);
-tv_token *tv_decode_greedy(const tinyasr_models *m, const float *enc, int te, int lang,
-                           tv_decoding *dec, uint32_t frame0, int *out_n);
-tv_token *tv_decode_greedy_ctx(const tinyasr_models *m, const float *enc, int te, int lang,
-                               tv_decoding *dec, uint32_t frame0, const tv_ctx_graph *cg, int *out_n);
-tv_token *tv_decode_beam(const tinyasr_models *m, const float *enc, int te, int lang,
-                         int beam, uint32_t frame0, int *out_n);
+tv_token *tv_decode_greedy(const tinyasr_models *m, const float *enc, int te, int lang, tv_decoding *dec,
+                           uint32_t frame0, int *out_n);
+tv_token *tv_decode_greedy_ctx(const tinyasr_models *m, const float *enc, int te, int lang, tv_decoding *dec,
+                               uint32_t frame0, const tv_ctx_graph *cg, int *out_n);
+tv_token *tv_decode_beam(const tinyasr_models *m, const float *enc, int te, int lang, int beam, uint32_t frame0,
+                         int *out_n);
 /* Decode with optional context graph. beam<=1 uses greedy (TDT or RNN-T). */
-tv_token *tv_decode_search(const tinyasr_models *m, const float *enc, int te, int lang,
-                           tv_decoding *dec, int beam, uint32_t frame0,
-                           const tv_ctx_graph *cg, int *out_n);
+tv_token *tv_decode_search(const tinyasr_models *m, const float *enc, int te, int lang, tv_decoding *dec, int beam,
+                           uint32_t frame0, const tv_ctx_graph *cg, int *out_n);
 
 /* Context biasing */
-tv_ctx_graph *tv_ctx_from_sources(const tinyasr_models *m, int lang,
-                                  const char *title, const char *description,
+tv_ctx_graph *tv_ctx_from_sources(const tinyasr_models *m, int lang, const char *title, const char *description,
                                   const char *caption, float score);
-tv_ctx_graph *tv_ctx_from_phrase_list(const tinyasr_models *m, int lang,
-                                      const char **phrases, const float *boosts, int n,
-                                      float default_score);
+tv_ctx_graph *tv_ctx_from_phrase_list(const tinyasr_models *m, int lang, const char **phrases, const float *boosts,
+                                      int n, float default_score);
 void tv_ctx_free(tv_ctx_graph *g);
 float tv_ctx_delta(const tv_ctx_graph *g, uint16_t state, uint32_t token_id);
 uint16_t tv_ctx_step(const tv_ctx_graph *g, uint16_t state, uint32_t token_id, float *delta);
@@ -618,8 +618,7 @@ tv_ctx_graph *tv_vocab_build_graph(const struct tinyvoice_vocab *v, const tinyas
 int tv_vocab_rewrite_words(const struct tinyvoice_vocab *v, const char *lang, tv_word *ws, int n);
 
 /* Punctuation / casing */
-int tv_punctuate_text(const char *lang, const char *full_stop, const char *text,
-                      char *out, size_t out_len);
+int tv_punctuate_text(const char *lang, const char *full_stop, const char *text, char *out, size_t out_len);
 void tv_punctuate_words(const tinyasr_models *m, int lang, tv_word *ws, int n, int capitalize_first);
 
 /* Text & JSON formatting */

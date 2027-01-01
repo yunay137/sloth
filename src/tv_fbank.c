@@ -103,7 +103,9 @@ void tv_fbank_frame(const tv_fbank *fb, const float *x, size_t len, size_t off, 
     } else {
         for (int j = 0; j < TV_FBANK_LEN; j++) {
             ptrdiff_t s = start + j;
-            while (s < 0 || s >= n) { s = s < 0 ? -s - 1 : 2 * n - 1 - s; }
+            while (s < 0 || s >= n) {
+                s = s < 0 ? -s - 1 : 2 * n - 1 - s;
+            }
             w[j] = x[(size_t)s - off];
         }
     }

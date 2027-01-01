@@ -116,6 +116,10 @@ class SlothAccessibilityService : AccessibilityService() {
                     FieldInserter.apply(live, snap, text, clipboard)
                     overlay.hideCreature()
                     DictationMicService.stop(this)
+                    val edited = live.text?.toString().orEmpty()
+                    if (text.isNotBlank() && edited.contains(text).not() && edited.isNotBlank()) {
+                        app.sloth.learn.EditLearner.remember(this, text, edited.takeLast(80))
+                    }
                 },
                 onProfileChanged = { cfg ->
                     if (!cfg.enableCreatureAnimation) {
@@ -124,7 +128,8 @@ class SlothAccessibilityService : AccessibilityService() {
                 }
             )
         dictation = controller
-        if (!controller.start(contextHint = snap.prefix)) {
+        val appName = node.packageName?.toString()
+        if (!controller.start(contextHint = listOfNotNull(appName, snap.prefix).joinToString(" ").takeLast(160))) {
             dictation = null
             DictationMicService.stop(this)
         }

@@ -24,9 +24,8 @@ static int is_latin_lang(const char *lang) {
 static int uses_danda(const char *lang, const char *full_stop) {
     if (full_stop && (unsigned char)full_stop[0] == 0xe0) return 1;
     if (!lang) return 0;
-    return strncmp(lang, "hi", 2) == 0 || strncmp(lang, "mr", 2) == 0 ||
-           strncmp(lang, "bn", 2) == 0 || strncmp(lang, "as", 2) == 0 ||
-           strncmp(lang, "pa", 2) == 0 || strncmp(lang, "gu", 2) == 0 ||
+    return strncmp(lang, "hi", 2) == 0 || strncmp(lang, "mr", 2) == 0 || strncmp(lang, "bn", 2) == 0 ||
+           strncmp(lang, "as", 2) == 0 || strncmp(lang, "pa", 2) == 0 || strncmp(lang, "gu", 2) == 0 ||
            strncmp(lang, "or", 2) == 0 || strncmp(lang, "ne", 2) == 0;
 }
 
@@ -48,7 +47,8 @@ static int starts_with_ci(const char *s, const char *w) {
         if (a >= 'A' && a <= 'Z') a = (unsigned char)(a - 'A' + 'a');
         if (b >= 'A' && b <= 'Z') b = (unsigned char)(b - 'A' + 'a');
         if (a != b) return 0;
-        s++; w++;
+        s++;
+        w++;
     }
     return *w == 0 && (*s == 0 || *s == ' ' || *s == '?' || *s == ',');
 }
@@ -56,41 +56,45 @@ static int starts_with_ci(const char *s, const char *w) {
 static int is_question(const char *lang, const char *text) {
     if (!text || !text[0]) return 0;
     if (is_latin_lang(lang)) {
-        static const char *qw[] = { "who", "what", "when", "where", "why", "how", "is", "are",
-                                    "do", "does", "did", "can", "could", "would", "will", "shall", NULL };
-        for (int i = 0; qw[i]; i++) if (starts_with_ci(text, qw[i])) return 1;
+        static const char *qw[] = {"who",  "what", "when", "where", "why",   "how",  "is",    "are", "do",
+                                   "does", "did",  "can",  "could", "would", "will", "shall", NULL};
+        for (int i = 0; qw[i]; i++)
+            if (starts_with_ci(text, qw[i])) return 1;
     }
     /* Hindi / Marathi */
-    if (strstr(text, "क्या") || strstr(text, "कौन") || strstr(text, "कब") ||
-        strstr(text, "कहाँ") || strstr(text, "कहां") || strstr(text, "क्यों") ||
-        strstr(text, "कैसे") || strstr(text, "काय") || strstr(text, "कोण")) return 1;
+    if (strstr(text, "क्या") || strstr(text, "कौन") || strstr(text, "कब") || strstr(text, "कहाँ") ||
+        strstr(text, "कहां") || strstr(text, "क्यों") || strstr(text, "कैसे") || strstr(text, "काय") || strstr(text, "कोण"))
+        return 1;
     /* Bengali / Assamese */
-    if (strstr(text, "কি") || strstr(text, "কে") || strstr(text, "কেন") ||
-        strstr(text, "কোথায়") || strstr(text, "কখন")) return 1;
+    if (strstr(text, "কি") || strstr(text, "কে") || strstr(text, "কেন") || strstr(text, "কোথায়") || strstr(text, "কখন"))
+        return 1;
     /* Tamil */
-    if (strstr(text, "என்ன") || strstr(text, "யார்") || strstr(text, "எங்கே") ||
-        strstr(text, "ஏன்") || strstr(text, "எப்படி")) return 1;
+    if (strstr(text, "என்ன") || strstr(text, "யார்") || strstr(text, "எங்கே") || strstr(text, "ஏன்") ||
+        strstr(text, "எப்படி"))
+        return 1;
     /* Telugu */
-    if (strstr(text, "ఏమి") || strstr(text, "ఎవరు") || strstr(text, "ఎక్కడ") ||
-        strstr(text, "ఎందుకు") || strstr(text, "ఎలా")) return 1;
+    if (strstr(text, "ఏమి") || strstr(text, "ఎవరు") || strstr(text, "ఎక్కడ") || strstr(text, "ఎందుకు") ||
+        strstr(text, "ఎలా"))
+        return 1;
     /* Kannada */
-    if (strstr(text, "ಏನು") || strstr(text, "ಯಾರು") || strstr(text, "ಎಲ್ಲಿ") ||
-        strstr(text, "ಏಕೆ") || strstr(text, "ಹೇಗೆ")) return 1;
+    if (strstr(text, "ಏನು") || strstr(text, "ಯಾರು") || strstr(text, "ಎಲ್ಲಿ") || strstr(text, "ಏಕೆ") || strstr(text, "ಹೇಗೆ"))
+        return 1;
     /* Malayalam */
-    if (strstr(text, "എന്ത്") || strstr(text, "ആര്") || strstr(text, "എവിടെ") ||
-        strstr(text, "എന്തുകൊണ്ട്") || strstr(text, "എങ്ങനെ")) return 1;
+    if (strstr(text, "എന്ത്") || strstr(text, "ആര്") || strstr(text, "എവിടെ") || strstr(text, "എന്തുകൊണ്ട്") ||
+        strstr(text, "എങ്ങനെ"))
+        return 1;
     /* Gujarati */
-    if (strstr(text, "શું") || strstr(text, "કોણ") || strstr(text, "ક્યાં") ||
-        strstr(text, "કેમ") || strstr(text, "કેવી")) return 1;
+    if (strstr(text, "શું") || strstr(text, "કોણ") || strstr(text, "ક્યાં") || strstr(text, "કેમ") || strstr(text, "કેવી"))
+        return 1;
     /* Punjabi */
-    if (strstr(text, "ਕੀ") || strstr(text, "ਕੌਣ") || strstr(text, "ਕਿੱਥੇ") ||
-        strstr(text, "ਕਿਉਂ") || strstr(text, "ਕਿਵੇਂ")) return 1;
+    if (strstr(text, "ਕੀ") || strstr(text, "ਕੌਣ") || strstr(text, "ਕਿੱਥੇ") || strstr(text, "ਕਿਉਂ") || strstr(text, "ਕਿਵੇਂ"))
+        return 1;
     /* Odia */
-    if (strstr(text, "କଣ") || strstr(text, "କିଏ") || strstr(text, "କେଉଁଠି") ||
-        strstr(text, "କାହିଁକି")) return 1;
+    if (strstr(text, "କଣ") || strstr(text, "କିଏ") || strstr(text, "କେଉଁଠି") || strstr(text, "କାହିଁକି")) return 1;
     /* Urdu */
-    if (strstr(text, "کیا") || strstr(text, "کون") || strstr(text, "کہاں") ||
-        strstr(text, "کیوں") || strstr(text, "کیسے")) return 1;
+    if (strstr(text, "کیا") || strstr(text, "کون") || strstr(text, "کہاں") || strstr(text, "کیوں") ||
+        strstr(text, "کیسے"))
+        return 1;
     return 0;
 }
 
@@ -108,8 +112,7 @@ static void capitalize_latin(char *s) {
     }
 }
 
-int tv_punctuate_text(const char *lang, const char *full_stop, const char *text,
-                      char *out, size_t out_len) {
+int tv_punctuate_text(const char *lang, const char *full_stop, const char *text, char *out, size_t out_len) {
     if (!text || !out || out_len == 0) return -1;
     while (*text && isspace((unsigned char)*text)) text++;
     size_t n = strlen(text);
@@ -120,9 +123,8 @@ int tv_punctuate_text(const char *lang, const char *full_stop, const char *text,
     if (n == 0) return 0;
     if (is_latin_lang(lang)) capitalize_latin(out);
     if (!ends_with_mark(out)) {
-        const char *mark = is_question(lang, out)
-            ? (uses_urdu_stop(lang, full_stop) ? "\xd8\x9f" : "?")
-            : sentence_stop(lang, full_stop);
+        const char *mark = is_question(lang, out) ? (uses_urdu_stop(lang, full_stop) ? "\xd8\x9f" : "?")
+                                                  : sentence_stop(lang, full_stop);
         size_t ml = strlen(mark);
         if (n + ml + 1 > out_len) return -1;
         memcpy(out + n, mark, ml + 1);
@@ -175,9 +177,8 @@ void tv_punctuate_words(const tinyasr_models *m, int lang, tv_word *ws, int n, i
     tv_punctuate_text(code, stop, joined, out, total + 8);
     /* Apply trailing mark from punctuated string onto the last word if missing. */
     if (n > 0 && ws[n - 1].text && !ends_with_mark(ws[n - 1].text)) {
-        const char *mark = is_question(code, joined)
-            ? (uses_urdu_stop(code, stop) ? "\xd8\x9f" : "?")
-            : sentence_stop(code, stop);
+        const char *mark =
+            is_question(code, joined) ? (uses_urdu_stop(code, stop) ? "\xd8\x9f" : "?") : sentence_stop(code, stop);
         size_t sl = strlen(ws[n - 1].text);
         size_t ml = strlen(mark);
         ws[n - 1].text = (char *)tv_xrealloc(ws[n - 1].text, sl + ml + 1);
@@ -192,7 +193,6 @@ void tv_punctuate_words(const tinyasr_models *m, int lang, tv_word *ws, int n, i
 
 int tinyvoice_punctuate(const char *lang, const char *text, char *out, size_t out_len) {
     const char *stop = NULL;
-    if (lang && (strncmp(lang, "hi-Deva", 7) == 0 || strncmp(lang, "mr-Deva", 7) == 0))
-        stop = "\xe0\xa5\xa4";
+    if (lang && (strncmp(lang, "hi-Deva", 7) == 0 || strncmp(lang, "mr-Deva", 7) == 0)) stop = "\xe0\xa5\xa4";
     return tv_punctuate_text(lang, stop, text, out, out_len);
 }

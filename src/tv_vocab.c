@@ -7,7 +7,7 @@
 typedef struct {
     char *output;
     char *spoken; /* one spoken form */
-    char *langs;  /* "*" or comma list */
+    char *langs; /* "*" or comma list */
     float boost;
     int contact;
 } tv_vocab_item;
@@ -38,7 +38,8 @@ static int lang_ok(const char *langs, const char *lang) {
     return 0;
 }
 
-static void vocab_push(tinyvoice_vocab *v, const char *output, const char *spoken, const char *langs, float boost, int contact) {
+static void vocab_push(tinyvoice_vocab *v, const char *output, const char *spoken, const char *langs, float boost,
+                       int contact) {
     if (!output || !spoken || !spoken[0]) return;
     if (v->n >= TV_VOCAB_MAX) return;
     if (v->n >= v->cap) {
@@ -72,16 +73,11 @@ void tinyvoice_vocab_free(tinyvoice_vocab *v) {
     free(v);
 }
 
-const char *tinyvoice_vocab_version(const tinyvoice_vocab *v) {
-    return v ? v->version : NULL;
-}
+const char *tinyvoice_vocab_version(const tinyvoice_vocab *v) { return v ? v->version : NULL; }
 
-const char *tinyvoice_vocab_pack_id(const tinyvoice_vocab *v) {
-    return v ? v->pack_id : NULL;
-}
+const char *tinyvoice_vocab_pack_id(const tinyvoice_vocab *v) { return v ? v->pack_id : NULL; }
 
-int tinyvoice_vocab_add(tinyvoice_vocab *v, const char *lang, const char *spoken,
-                        const char *output, float boost) {
+int tinyvoice_vocab_add(tinyvoice_vocab *v, const char *lang, const char *spoken, const char *output, float boost) {
     if (!v || !spoken || !spoken[0]) return 0;
     vocab_push(v, output && output[0] ? output : spoken, spoken, lang && lang[0] ? lang : "*", boost, 0);
     return v->n > 0;
@@ -134,7 +130,10 @@ void tinyvoice_vocab_clear_contacts(tinyvoice_vocab *v) {
 }
 
 int tinyvoice_vocab_load_mem(tinyvoice_vocab *v, const char *text, size_t len, char *err, size_t err_len) {
-    if (!v || !text) { tv_set_err(err, err_len, "vocab text is NULL"); return 0; }
+    if (!v || !text) {
+        tv_set_err(err, err_len, "vocab text is NULL");
+        return 0;
+    }
     char *buf = (char *)tv_malloc(len + 1);
     memcpy(buf, text, len);
     buf[len] = 0;
@@ -182,20 +181,38 @@ int tinyvoice_vocab_load_mem(tinyvoice_vocab *v, const char *text, size_t len, c
         }
     }
     free(buf);
-    if (!saw_header) { tv_set_err(err, err_len, "vocab pack missing tinyvoice-vocab header"); return 0; }
+    if (!saw_header) {
+        tv_set_err(err, err_len, "vocab pack missing tinyvoice-vocab header");
+        return 0;
+    }
     return 1;
 }
 
 int tinyvoice_vocab_load_file(tinyvoice_vocab *v, const char *path, char *err, size_t err_len) {
-    if (!path) { tv_set_err(err, err_len, "vocab path is NULL"); return 0; }
+    if (!path) {
+        tv_set_err(err, err_len, "vocab path is NULL");
+        return 0;
+    }
     FILE *fp = fopen(path, "rb");
-    if (!fp) { tv_set_err(err, err_len, "cannot open vocab pack"); return 0; }
+    if (!fp) {
+        tv_set_err(err, err_len, "cannot open vocab pack");
+        return 0;
+    }
     fseek(fp, 0, SEEK_END);
     long sz = ftell(fp);
     fseek(fp, 0, SEEK_SET);
-    if (sz <= 0 || sz > 4 * 1024 * 1024) { fclose(fp); tv_set_err(err, err_len, "vocab pack size invalid"); return 0; }
+    if (sz <= 0 || sz > 4 * 1024 * 1024) {
+        fclose(fp);
+        tv_set_err(err, err_len, "vocab pack size invalid");
+        return 0;
+    }
     char *buf = (char *)tv_malloc((size_t)sz + 1);
-    if (fread(buf, 1, (size_t)sz, fp) != (size_t)sz) { free(buf); fclose(fp); tv_set_err(err, err_len, "vocab pack read failed"); return 0; }
+    if (fread(buf, 1, (size_t)sz, fp) != (size_t)sz) {
+        free(buf);
+        fclose(fp);
+        tv_set_err(err, err_len, "vocab pack read failed");
+        return 0;
+    }
     fclose(fp);
     int ok = tinyvoice_vocab_load_mem(v, buf, (size_t)sz, err, err_len);
     free(buf);
@@ -220,90 +237,94 @@ tv_ctx_graph *tv_vocab_build_graph(const tinyvoice_vocab *v, const tinyasr_model
     return g;
 }
 
-static void ascii_lower_copy(const char *in, char *out, size_t cap) {
+static void ascii_lower_strip(const char *in, char *out, size_t cap) {
     size_t n = 0;
-    for (; in[n] && n + 1 < cap; n++) {
-        unsigned char c = (unsigned char)in[n];
-        out[n] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : (char)c;
+    if (!in) {
+        out[0] = 0;
+        return;
+    }
+    for (; *in && n + 1 < cap; in++) {
+        unsigned char c = (unsigned char)*in;
+        if (c == '.' || c == ',' || c == '?' || c == '!' || c == ';' || c == ':') continue;
+        out[n++] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : (char)c;
     }
     out[n] = 0;
 }
 
+static int spoken_word_count(const char *s) {
+    int n = 0, in = 0;
+    if (!s) return 0;
+    for (; *s; s++) {
+        if (*s == ' ' || *s == '\t') in = 0;
+        else if (!in) {
+            in = 1;
+            n++;
+        }
+    }
+    return n;
+}
+
 int tv_vocab_rewrite_words(const tinyvoice_vocab *v, const char *lang, tv_word *ws, int n) {
     if (!v || !ws || n <= 0) return n;
-    /* Longest spoken form first so "Priya Sharma" wins over "Priya". */
-    int *order = (int *)tv_malloc((size_t)v->n * sizeof(int));
-    for (int i = 0; i < v->n; i++) order[i] = i;
-    for (int a = 0; a < v->n; a++) {
-        int best = a;
-        for (int b = a + 1; b < v->n; b++) {
-            if (strlen(v->items[order[b]].spoken) > strlen(v->items[order[best]].spoken)) best = b;
-        }
-        int tmp = order[a]; order[a] = order[best]; order[best] = tmp;
+    /* Longest span first so "Priya Sharma" wins over "Priya", without an O(N^2) sort. */
+    int nw = n < 128 ? n : 128;
+    uint8_t matched[128];
+    memset(matched, 0, sizeof matched);
+    int max_span = 1;
+    for (int i = 0; i < v->n; i++) {
+        int wc = spoken_word_count(v->items[i].spoken);
+        if (wc > max_span) max_span = wc;
     }
-    for (int oi = 0; oi < v->n; oi++) {
-        int i = order[oi];
-        if (!lang_ok(v->items[i].langs, lang)) continue;
-        char spoken_l[160], joined_l[1024];
-        ascii_lower_copy(v->items[i].spoken, spoken_l, sizeof spoken_l);
-        /* Build lowercase join and map byte offsets back to word indexes. */
-        char joined[1024];
-        int wstart[128];
-        int nw = n < 128 ? n : 128;
-        joined[0] = 0;
-        size_t jl = 0;
-        for (int w = 0; w < nw; w++) {
-            wstart[w] = (int)jl;
-            const char *t = ws[w].text ? ws[w].text : "";
-            size_t tl = strlen(t);
-            if (jl + tl + 2 >= sizeof joined) break;
-            if (w) joined[jl++] = ' ';
-            memcpy(joined + jl, t, tl);
-            jl += tl;
+    if (max_span > 6) max_span = 6;
+
+    for (int span = max_span; span >= 1; span--) {
+        for (int w0 = 0; w0 + span <= nw; w0++) {
+            int skip = 0;
+            for (int w = w0; w < w0 + span; w++) {
+                if (matched[w] || !ws[w].text || !ws[w].text[0]) {
+                    skip = 1;
+                    break;
+                }
+            }
+            if (skip) continue;
+            char joined[192];
+            size_t jl = 0;
+            for (int w = w0; w < w0 + span; w++) {
+                char clean[96];
+                ascii_lower_strip(ws[w].text, clean, sizeof clean);
+                size_t cl = strlen(clean);
+                if (cl == 0 || jl + cl + 2 >= sizeof joined) {
+                    skip = 1;
+                    break;
+                }
+                if (w > w0) joined[jl++] = ' ';
+                memcpy(joined + jl, clean, cl);
+                jl += cl;
+            }
+            if (skip || jl == 0) continue;
             joined[jl] = 0;
-        }
-        ascii_lower_copy(joined, joined_l, sizeof joined_l);
-        /* Match on letters only so a trailing '.' or '?' does not hide the phrase. */
-        char flat[1024], spoken_flat[160];
-        int map_flat[1024];
-        int fl = 0;
-        for (int k = 0; joined_l[k] && fl < 1023; k++) {
-            unsigned char c = (unsigned char)joined_l[k];
-            if (c == '.' || c == ',' || c == '?' || c == '!' || c == ';' || c == ':') continue;
-            map_flat[fl] = k;
-            flat[fl++] = (char)c;
-        }
-        flat[fl] = 0;
-        int sl = 0;
-        for (int k = 0; spoken_l[k] && sl < 159; k++) {
-            unsigned char c = (unsigned char)spoken_l[k];
-            if (c == '.' || c == ',' || c == '?' || c == '!' || c == ';' || c == ':') continue;
-            spoken_flat[sl++] = (char)c;
-        }
-        spoken_flat[sl] = 0;
-        char *hit = strstr(flat, spoken_flat);
-        if (!hit || sl == 0) continue;
-        int f0 = (int)(hit - flat);
-        int f1 = f0 + sl - 1;
-        size_t off = (size_t)map_flat[f0];
-        size_t end = (size_t)map_flat[f1] + 1;
-        if (f0 > 0 && flat[f0 - 1] != ' ') continue;
-        if (flat[f0 + sl] && flat[f0 + sl] != ' ') continue;
-        int w0 = 0, w1 = 0;
-        for (int w = 0; w < nw; w++) {
-            if ((size_t)wstart[w] <= off) w0 = w;
-            if ((size_t)wstart[w] < end) w1 = w;
-        }
-        free(ws[w0].text);
-        ws[w0].text = strdup(v->items[i].output);
-        ws[w0].end = ws[w1].end;
-        for (int w = w0 + 1; w <= w1; w++) {
-            free(ws[w].text);
-            ws[w].text = strdup("");
+            int best_i = -1;
+            for (int i = 0; i < v->n; i++) {
+                if (!lang_ok(v->items[i].langs, lang)) continue;
+                if (spoken_word_count(v->items[i].spoken) != span) continue;
+                char sp[192];
+                ascii_lower_strip(v->items[i].spoken, sp, sizeof sp);
+                if (strcmp(joined, sp) != 0) continue;
+                if (best_i < 0 || v->items[i].contact > v->items[best_i].contact) best_i = i;
+            }
+            if (best_i < 0) continue;
+            free(ws[w0].text);
+            ws[w0].text = strdup(v->items[best_i].output);
+            ws[w0].end = ws[w0 + span - 1].end;
+            matched[w0] = 1;
+            for (int w = w0 + 1; w < w0 + span; w++) {
+                free(ws[w].text);
+                ws[w].text = strdup("");
+                matched[w] = 1;
+            }
         }
     }
-    /* Caller JSON skips empty? Current JSON emits empty text. Compact empties by leaving them;
-       CLI joins with spaces so empty words add extra spaces. Strip empties by shifting. */
+
     int out = 0;
     for (int i = 0; i < n; i++) {
         if (ws[i].text && ws[i].text[0]) {
@@ -313,6 +334,5 @@ int tv_vocab_rewrite_words(const tinyvoice_vocab *v, const char *lang, tv_word *
             free(ws[i].text);
         }
     }
-    free(order);
     return out;
 }

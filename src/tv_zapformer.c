@@ -39,8 +39,8 @@ static void cseq_norm_apply(const tv_cseq_norm *n, float *x, int rows, int d) {
 }
 
 /* 3x3 conv with optional freq pad, then Swash. Layout: t x f x c, row-major. */
-static float *conv3_swash(const float *x, int t, int f, int cin, const tv_linear *lin,
-                          int st, int sf, int pf, int pad, int *out_t, int *out_f) {
+static float *conv3_swash(const float *x, int t, int f, int cin, const tv_linear *lin, int st, int sf, int pf, int pad,
+                          int *out_t, int *out_f) {
     int to = (t - 3) / st + 1;
     int fo = (f + 2 * pf - 3) / sf + 1;
     int n = lin->rows;
@@ -87,7 +87,10 @@ static int zap_embed_forward(const tv_zap_embed *e, const float *feats, int t, f
     if (!x1) return 0;
     float *rows = conv3_swash(x1, t1, f1, 64, &e->c2, 1, 2, 0, 3, &t2, &f2);
     free(x1);
-    if (!rows || t2 <= 6) { free(rows); return 0; }
+    if (!rows || t2 <= 6) {
+        free(rows);
+        return 0;
+    }
     int tc = t2 - 6;
     int row = TV_ZAP_FW * TV_ZAP_C3;
     float *z = (float *)tv_malloc((size_t)tc * row * sizeof(float));
@@ -96,8 +99,10 @@ static int zap_embed_forward(const tv_zap_embed *e, const float *feats, int t, f
         for (int f = 0; f < TV_ZAP_FW; f++) {
             float *a = y + f * TV_ZAP_C3;
             memcpy(a, e->dw_b, (size_t)TV_ZAP_C3 * sizeof(float));
-            int f0s = 3 - f; if (f0s < 0) f0s = 0;
-            int f1s = 7; if (TV_ZAP_FW + 3 - f < f1s) f1s = TV_ZAP_FW + 3 - f;
+            int f0s = 3 - f;
+            if (f0s < 0) f0s = 0;
+            int f1s = 7;
+            if (TV_ZAP_FW + 3 - f < f1s) f1s = TV_ZAP_FW + 3 - f;
             for (int dt = 0; dt < 7; dt++) {
                 for (int df = f0s; df < f1s; df++) {
                     int ff = f + df - 3;
@@ -139,8 +144,7 @@ static float *angular_freq_basis(int t) {
     double wl[TV_ZAP_FREQS], wr[TV_ZAP_FREQS], sf[TV_ZAP_FREQS];
     for (int k = 0; k < TV_ZAP_FREQS; k++) {
         wl[k] = (k == 0) ? freqs[1] - freqs[0] : freqs[k] - freqs[k - 1];
-        wr[k] = (k + 1 == TV_ZAP_FREQS) ? freqs[TV_ZAP_FREQS - 1] - freqs[TV_ZAP_FREQS - 2]
-                                        : freqs[k + 1] - freqs[k];
+        wr[k] = (k + 1 == TV_ZAP_FREQS) ? freqs[TV_ZAP_FREQS - 1] - freqs[TV_ZAP_FREQS - 2] : freqs[k + 1] - freqs[k];
         sf[k] = 0.5 * (wl[k] + wr[k]);
     }
     int n_lags = 2 * t - 1;
@@ -159,10 +163,10 @@ static float *angular_freq_basis(int t) {
             double ang_r = (c - wr[k]) * dt;
             double ang_l = (c + wl[k]) * dt;
             double inv_sf = 1.0 / sf[k];
-            float re = (float)((((cos(ang) - cos(ang_r)) / (wr[k] * t2) +
-                                 (cos(ang) - cos(ang_l)) / (wl[k] * t2)) * inv_sf));
-            float im = (float)((((sin(ang) - sin(ang_r)) / (wr[k] * t2) +
-                                 (sin(ang) - sin(ang_l)) / (wl[k] * t2)) * inv_sf));
+            float re =
+                (float)((((cos(ang) - cos(ang_r)) / (wr[k] * t2) + (cos(ang) - cos(ang_l)) / (wl[k] * t2)) * inv_sf));
+            float im =
+                (float)((((sin(ang) - sin(ang_r)) / (wr[k] * t2) + (sin(ang) - sin(ang_l)) / (wl[k] * t2)) * inv_sf));
             basis[pos + k] = re;
             basis[pos + TV_ZAP_FREQS + k] = im;
             basis[neg + k] = re;
@@ -222,9 +226,8 @@ static void zap_conv_forward(const tv_zap_conv *cv, const float *x, int t, float
     free(h);
 }
 
-static void zap_attn_forward(const tv_zap_attn *at, const float *x_qkp, const float *x_vg,
-                             int t, int dim, const float *basis, int chunk_s, int left_chunks,
-                             float *out) {
+static void zap_attn_forward(const tv_zap_attn *at, const float *x_qkp, const float *x_vg, int t, int dim,
+                             const float *basis, int chunk_s, int left_chunks, float *out) {
     int h = at->heads, qd = at->qd, pd = at->pd, vd = at->vd;
     int qdim = h * qd, vdim = h * vd;
     int qkp_dim = 2 * qdim + h * pd;
@@ -327,12 +330,20 @@ static void zap_attn_forward(const tv_zap_attn *at, const float *x_qkp, const fl
     for (int i = 0; i < t * vdim; i++) out_v[i] = (out_v[i] + wm[i]) * g_out[i];
     tv_linear_apply(&at->out_proj, out_v, t, out, NULL);
 
-    free(qkp); free(rwb); free(v_all); free(g_out); free(wm); free(out_v);
-    free(qh); free(ph); free(scores); free(pos_all);
+    free(qkp);
+    free(rwb);
+    free(v_all);
+    free(g_out);
+    free(wm);
+    free(out_v);
+    free(qh);
+    free(ph);
+    free(scores);
+    free(pos_all);
 }
 
-static void zap_layer_forward(tv_zap_layer *ly, float *src, int t, int dim,
-                              const float *basis, int chunk_s, int left_chunks) {
+static void zap_layer_forward(tv_zap_layer *ly, float *src, int t, int dim, const float *basis, int chunk_s,
+                              int left_chunks) {
     float *orig = (float *)tv_malloc((size_t)t * dim * sizeof(float));
     memcpy(orig, src, (size_t)t * dim * sizeof(float));
     float *tmp = (float *)tv_malloc((size_t)t * dim * sizeof(float));
@@ -352,8 +363,7 @@ static void zap_layer_forward(tv_zap_layer *ly, float *src, int t, int dim,
     free(tmp);
 }
 
-static void zap_stack_forward(tv_zap_stack *st, float *x_full, int t_pad, int d0,
-                              int chunk_size, int left_chunks) {
+static void zap_stack_forward(tv_zap_stack *st, float *x_full, int t_pad, int d0, int chunk_size, int left_chunks) {
     int t = t_pad / st->ds;
     int full_dim = d0 * st->ds;
     int dim = st->dim;
@@ -381,8 +391,8 @@ static void zap_stack_forward(tv_zap_stack *st, float *x_full, int t_pad, int d0
     free(delta);
 }
 
-float *tv_zap_encode(const tinyasr_models *m, const float *feats, int t, int lang,
-                     int chunk_size, int left_frames, int *out_te) {
+float *tv_zap_encode(const tinyasr_models *m, const float *feats, int t, int lang, int chunk_size, int left_frames,
+                     int *out_te) {
     *out_te = 0;
     if (!m || !m->is_zap || t < 7) return NULL;
     float *e = NULL;

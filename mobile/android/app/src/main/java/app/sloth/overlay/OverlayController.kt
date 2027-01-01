@@ -30,9 +30,12 @@ class OverlayController(
         }
         val view =
             ImageView(service).apply {
-                setImageResource(R.drawable.mascot)
+                setImageResource(R.drawable.sloth_anim_bubble_idle)
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                setBackgroundColor(0xEEF4E6C8.toInt())
+                setBackgroundColor(0x00000000)
+                post {
+                    (drawable as? android.graphics.drawable.AnimationDrawable)?.start()
+                }
                 contentDescription = service.getString(R.string.bubble_desc)
             }
         val size = (64 * service.resources.displayMetrics.density).toInt()
