@@ -299,8 +299,75 @@ static void test_punct_preserves_words(void) {
     }
 }
 
+/* Zapformer weights live in m->zap.embed. The 80 ms instant hop must not enter the
+ * Zipformer speculative encoder, which reads the empty m->embed and overflows. */
+static void test_zapformer_instant_hop(void) {
+    char mp[512], wp[512], err[256];
+    const char *require = getenv("SLOTH_REQUIRE_ZAP_TEST");
+    int required = require && require[0] == '1';
+    tinyasr_models *bn = tinyasr_load_file(model_path("bn.tzf", mp, sizeof mp), NULL, err, sizeof err);
+    if (!bn) {
+        if (required) CHECK(0, "Bengali Zapformer pack required for instant-hop regression");
+        else {
+            printf("[SKIP] bn.tzf missing; Zapformer instant-hop regression skipped\n");
+            g_skip++;
+        }
+        return;
+    }
+
+    size_t n = 0;
+    uint32_t sr = 0;
+    float *pcm = load_wav(wav_path("fleurs/bn_in/audio/test/10012315972427481934.wav", wp, sizeof wp), &n, &sr);
+    if (!pcm) {
+        const char *clip = getenv("TV_CLIP_PATH");
+        if (clip && clip[0]) pcm = load_wav(clip, &n, &sr);
+    }
+    if (!pcm) {
+        const char *cache = getenv("TINYVOICE_CACHE");
+        if (cache && cache[0]) snprintf(wp, sizeof wp, "%s/jfk.wav", cache);
+        else {
+            const char *home = getenv("HOME");
+            snprintf(wp, sizeof wp, "%s/.cache/tinyvoice/jfk.wav", home ? home : ".");
+        }
+        pcm = load_wav(wp, &n, &sr);
+    }
+    if (!pcm || n < 16000) {
+        free(pcm);
+        tinyasr_free(bn);
+        if (required) CHECK(0, "speech clip required for Zapformer instant-hop regression");
+        else {
+            printf("[SKIP] speech clip missing; Zapformer instant-hop regression skipped\n");
+            g_skip++;
+        }
+        return;
+    }
+
+    tinyasr_session *s = tinyasr_session_new(bn, "bn", NULL, 1, 0, err, sizeof err);
+    CHECK(s != NULL, "Zapformer live session opens with instant hop");
+    if (!s) {
+        free(pcm);
+        tinyasr_free(bn);
+        return;
+    }
+    tinyvoice_session_set_instant(s, 80);
+    tinyvoice_session_set_vad_skip(s, 0);
+    const size_t step = 80 * 16; /* 80 ms at 16 kHz, matching the app hop */
+    int pushes_ok = 1;
+    for (size_t off = 0; off < n; off += step) {
+        size_t cnt = off + step <= n ? step : n - off;
+        const char *ev = tinyasr_session_push(s, pcm + off, cnt);
+        if (!ev) pushes_ok = 0;
+    }
+    const char *fin = tinyasr_session_finish(s);
+    CHECK(pushes_ok && fin != NULL, "Zapformer live session with instant_hop_ms=80 does not crash");
+    tinyasr_session_free(s);
+    free(pcm);
+    tinyasr_free(bn);
+}
+
 int main(void) {
     test_punct_preserves_words();
+    test_zapformer_instant_hop();
 
     char mp[512], wp[512], err[256];
     tinyasr_models *hi = tinyasr_load_file(model_path("hi-mr-ur.tzf", mp, sizeof mp), NULL, err, sizeof err);

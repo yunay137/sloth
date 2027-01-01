@@ -354,7 +354,7 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
     /* DFlash2-style speculative instant lookahead:
      * Uses minimal unpadded sub-chunk window (win=21 -> tc=4, win=29 -> tc=8) so hops stay <= 5 ms!
      * Uses LocalAgreement-inspired deduplication to skip redundant JSON rebuilds. */
-    if (!is_finish && s->instant_hop_ms > 0 && s->vad.in_speech) {
+    if (!is_finish && !m->is_zap && s->instant_hop_ms > 0 && s->vad.in_speech) {
         size_t hop_frames = (size_t)(s->instant_hop_ms / 10);
         if (hop_frames < 4) hop_frames = 4;
         size_t start_feat = (size_t)(s->chunks * step);
