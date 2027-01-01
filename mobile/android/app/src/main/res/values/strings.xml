@@ -26,6 +26,14 @@
     <string name="delete_pack">Remove pack</string>
     <string name="show_bubble">Show bubble over keyboard</string>
     <string name="show_creature">Show builder at the cursor</string>
+    <string name="smart_formatting">Smart formatting (numbers, ₹, punctuation)</string>
+    <string name="device_power_title">Device &amp; battery</string>
+    <string name="power_mode">Power mode</string>
+    <string name="power_auto">Auto (adapts to processor &amp; battery)</string>
+    <string name="power_accuracy">Best accuracy</string>
+    <string name="power_battery_saver">Battery saver</string>
+    <string name="battery_settings">Battery optimization compatibility</string>
+    <string name="open_battery_settings">Open battery settings</string>
     <string name="language">Language</string>
     <string name="help_short">Download English or Hindi, tap Dictate, speak, then Stop. The bubble works in other apps after setup.</string>
 </resources>

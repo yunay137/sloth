@@ -62,6 +62,20 @@ Java_dev_tinyvoice_TinyVoiceTranscriber_nativeFree(JNIEnv *env, jobject thiz, jl
     tinyasr_free((tinyasr_models *)(intptr_t)handle);
 }
 
+JNIEXPORT void JNICALL
+Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSetThreads(JNIEnv *env, jobject thiz, jlong handle, jint threads) {
+    (void)env; (void)thiz;
+    tinyasr_models *m = (tinyasr_models *)(intptr_t)handle;
+    if (m && threads >= 1) tinyasr_set_threads(m, (uint32_t)threads);
+}
+
+JNIEXPORT void JNICALL
+Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSetPowerMode(JNIEnv *env, jobject thiz, jlong handle, jint mode) {
+    (void)env; (void)thiz;
+    tinyasr_models *m = (tinyasr_models *)(intptr_t)handle;
+    if (m) tinyvoice_set_power_mode(m, (int)mode);
+}
+
 JNIEXPORT jlong JNICALL
 Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionNew(JNIEnv *env, jobject thiz, jlong handle, jstring lang, jint beam, jboolean low_cpu) {
     (void)thiz;
@@ -90,6 +104,57 @@ Java_dev_tinyvoice_TinyVoiceEngine_nativeFree(JNIEnv *env, jobject thiz, jlong h
 JNIEXPORT jstring JNICALL
 Java_dev_tinyvoice_TinyVoiceEngine_nativeBackendName(JNIEnv *env, jobject thiz) {
     return Java_dev_tinyvoice_TinyVoiceTranscriber_nativeBackendName(env, thiz);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_dev_tinyvoice_TinyVoiceEngine_nativeCpuInfo(JNIEnv *env, jobject thiz) {
+    (void)thiz;
+    tinyvoice_cpu_info info;
+    tinyvoice_detect_cpu(&info);
+    jint vals[8];
+    vals[0] = (jint)info.cpu_cores;
+    vals[1] = (jint)info.big_cores;
+    vals[2] = (jint)info.max_khz;
+    vals[3] = (jint)info.simd_flags;
+    vals[4] = (jint)info.recommended_tier;
+    vals[5] = (jint)info.recommended_threads;
+    vals[6] = (jint)info.recommended_beam;
+    vals[7] = (jint)info.recommended_instant_ms;
+    jintArray arr = (*env)->NewIntArray(env, 8);
+    if (arr) (*env)->SetIntArrayRegion(env, arr, 0, 8, vals);
+    return arr;
+}
+
+JNIEXPORT jstring JNICALL
+Java_dev_tinyvoice_TinyVoiceEngine_nativeCpuArch(JNIEnv *env, jobject thiz) {
+    (void)thiz;
+    tinyvoice_cpu_info info;
+    tinyvoice_detect_cpu(&info);
+    return (*env)->NewStringUTF(env, info.arch);
+}
+
+JNIEXPORT jstring JNICALL
+Java_dev_tinyvoice_TinyVoiceEngine_nativeItn(JNIEnv *env, jobject thiz, jstring lang, jstring text) {
+    (void)thiz;
+    if (!text) return NULL;
+    const char *t = (*env)->GetStringUTFChars(env, text, NULL);
+    if (!t) return NULL;
+    const char *l = lang ? (*env)->GetStringUTFChars(env, lang, NULL) : NULL;
+    size_t len = strlen(t);
+    size_t cap = len * 2u + 64u;
+    if (cap < 512u) cap = 512u;
+    char *out = (char *)malloc(cap);
+    jstring res = NULL;
+    if (out) {
+        int n = tinyvoice_itn(l, t, out, cap);
+        res = (*env)->NewStringUTF(env, n >= 0 ? out : t);
+        free(out);
+    } else {
+        res = (*env)->NewStringUTF(env, t);
+    }
+    if (l) (*env)->ReleaseStringUTFChars(env, lang, l);
+    (*env)->ReleaseStringUTFChars(env, text, t);
+    return res;
 }
 
 JNIEXPORT jint JNICALL
@@ -121,6 +186,33 @@ JNIEXPORT void JNICALL
 Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionSetAutoCommit(JNIEnv *env, jobject thiz, jlong session, jboolean enabled) {
     (void)env; (void)thiz;
     tinyvoice_session_set_auto_commit((tinyasr_session *)(intptr_t)session, enabled ? 1 : 0);
+}
+
+JNIEXPORT void JNICALL
+Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionSetMaxUtteranceMs(JNIEnv *env, jobject thiz, jlong session, jint max_ms) {
+    (void)env; (void)thiz;
+    tinyvoice_session_set_max_utterance_ms((tinyasr_session *)(intptr_t)session, max_ms > 0 ? (uint32_t)max_ms : 0u);
+}
+
+JNIEXPORT void JNICALL
+Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionSetVadAggressiveness(JNIEnv *env, jobject thiz, jlong session, jint level) {
+    (void)env; (void)thiz;
+    tinyvoice_session_set_vad_aggressiveness((tinyasr_session *)(intptr_t)session, (int)level);
+}
+
+JNIEXPORT void JNICALL
+Java_dev_tinyvoice_TinyVoiceTranscriber_nativeSessionSetContext(
+    JNIEnv *env, jobject thiz, jlong session, jstring title, jstring description, jstring caption, jfloat score) {
+    (void)thiz;
+    tinyasr_session *s = (tinyasr_session *)(intptr_t)session;
+    if (!s) return;
+    const char *ct = title ? (*env)->GetStringUTFChars(env, title, NULL) : NULL;
+    const char *cd = description ? (*env)->GetStringUTFChars(env, description, NULL) : NULL;
+    const char *cc = caption ? (*env)->GetStringUTFChars(env, caption, NULL) : NULL;
+    tinyasr_session_set_context(s, ct, cd, cc, (float)score);
+    if (ct) (*env)->ReleaseStringUTFChars(env, title, ct);
+    if (cd) (*env)->ReleaseStringUTFChars(env, description, cd);
+    if (cc) (*env)->ReleaseStringUTFChars(env, caption, cc);
 }
 
 JNIEXPORT jstring JNICALL

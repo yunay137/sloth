@@ -98,20 +98,35 @@ class SlothAccessibilityService : AccessibilityService() {
                 onVisibleText = { text, _ ->
                     val live = focused ?: node
                     FieldInserter.apply(live, snap, text, clipboard)
-                    val bounds = Rect()
-                    live.getBoundsInScreen(bounds)
-                    overlay.showCreature(cursorBounds(live, bounds))
+                    val cfg = dictation?.activeConfig
+                    if (cfg == null || cfg.enableCreatureAnimation) {
+                        val bounds = Rect()
+                        live.getBoundsInScreen(bounds)
+                        overlay.showCreature(cursorBounds(live, bounds))
+                    } else {
+                        overlay.hideCreature()
+                    }
                 },
-                onError = { /* bubble stays; host app shows pack errors */ },
+                onError = {
+                    overlay.hideCreature()
+                    DictationMicService.stop(this)
+                },
                 onStopped = { text ->
                     val live = focused ?: node
                     FieldInserter.apply(live, snap, text, clipboard)
                     overlay.hideCreature()
+                    DictationMicService.stop(this)
+                },
+                onProfileChanged = { cfg ->
+                    if (!cfg.enableCreatureAnimation) {
+                        overlay.hideCreature()
+                    }
                 }
             )
         dictation = controller
-        if (!controller.start()) {
+        if (!controller.start(contextHint = snap.prefix)) {
             dictation = null
+            DictationMicService.stop(this)
         }
     }
 

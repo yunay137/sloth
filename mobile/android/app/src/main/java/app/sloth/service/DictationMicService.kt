@@ -24,12 +24,30 @@ class DictationMicService : Service() {
                 .setSmallIcon(R.drawable.mascot)
                 .setOngoing(true)
                 .build()
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        } else {
-            startForeground(1, notification)
+        val started =
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                } else {
+                    startForeground(1, notification)
+                }
+            }.isSuccess
+        if (!started) {
+            stopSelf(startId)
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 24) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        }
+        super.onDestroy()
     }
 
     private fun ensureChannel() {
@@ -43,17 +61,27 @@ class DictationMicService : Service() {
     companion object {
         private const val CHANNEL = "sloth_dictation"
 
-        fun start(context: Context) {
+        /**
+         * Starts the microphone foreground service safely across Android 12–15 battery/background
+         * restrictions (catches ForegroundServiceStartNotAllowedException / SecurityException).
+         * Returns true if started, false if the OS restricted background FGS start.
+         */
+        fun start(context: Context): Boolean {
             val intent = Intent(context, DictationMicService::class.java)
-            if (Build.VERSION.SDK_INT >= 26) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            return runCatching {
+                if (Build.VERSION.SDK_INT >= 26) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+                true
+            }.getOrDefault(false)
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, DictationMicService::class.java))
+            runCatching {
+                context.stopService(Intent(context, DictationMicService::class.java))
+            }
         }
     }
 }

@@ -22,7 +22,7 @@ PLATFORM_PATTERNS = [
     (re.compile(r'#\s*include\s*[<"]UIKit/'), "iOS UIKit header"),
     (re.compile(r'#\s*include\s*[<"]AVFoundation/'), "iOS AVFoundation header"),
     (re.compile(r'#\s*include\s*[<"]Foundation/'), "Apple Foundation header"),
-    (re.compile(r'#\s*include\s*[<"]windows\.h[>"]', re.I), "Windows header"),
+    # windows.h is allowed: MinGW builds probe CPU count through GetSystemInfo.
     (re.compile(r"\bJNIEnv\b"), "JNIEnv"),
     (re.compile(r"\bJava_"), "JNI symbol"),
     (re.compile(r"\b__android_log"), "Android log API"),

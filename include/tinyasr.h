@@ -21,8 +21,48 @@ typedef struct tinyasr_file tinyasr_file;
 /* Library API version (matches tinyasr 10 ABI contract). */
 uint32_t tinyasr_version(void);
 
-/* Active SIMD kernel backend name (e.g. "arm64-neon-dotprod", "x86_64-avx2", "wasm-simd128", "scalar-c11"). */
+/* Active SIMD kernel backend name (e.g. "arm64-neon-dotprod", "arm64-neon", "x86_64-avx2-fma", "scalar-c11"). */
 const char *tinyvoice_backend_name(void);
+
+/* Runtime processor & SIMD capability detection for automatic device adaptation. */
+#define TV_SIMD_NEON    (1u << 0)
+#define TV_SIMD_DOTPROD (1u << 1)
+#define TV_SIMD_FP16    (1u << 2)
+#define TV_SIMD_I8MM    (1u << 3)
+#define TV_SIMD_AVX2    (1u << 4)
+#define TV_SIMD_FMA     (1u << 5)
+
+typedef enum {
+    TV_TIER_ULTRA_LOW = 0,
+    TV_TIER_LOW       = 1,
+    TV_TIER_MID       = 2,
+    TV_TIER_HIGH      = 3
+} tinyvoice_device_tier;
+
+typedef enum {
+    TV_POWER_PERFORMANCE   = 0,
+    TV_POWER_BALANCED      = 1,
+    TV_POWER_BATTERY_SAVER = 2
+} tinyvoice_power_mode;
+
+typedef struct {
+    uint32_t cpu_cores;
+    uint32_t big_cores;
+    uint32_t max_khz;
+    uint32_t simd_flags;
+    uint32_t recommended_threads;
+    uint32_t recommended_beam;
+    uint32_t recommended_instant_ms;
+    int recommended_tier; /* tinyvoice_device_tier */
+    char arch[24];
+} tinyvoice_cpu_info;
+
+void tinyvoice_detect_cpu(tinyvoice_cpu_info *out);
+
+/* Power mode control for mobile battery & thermal compatibility (default: TV_POWER_BALANCED).
+ * TV_POWER_BATTERY_SAVER disables worker busy-spinning and avoids prime-core affinity pinning. */
+void tinyvoice_set_power_mode(tinyasr_models *m, int mode);
+int tinyvoice_get_power_mode(const tinyasr_models *m);
 
 /* Load model from memory buffer (.tzf uncompressed INT4 Zipformer). vad may be NULL (uses built-in lightweight VAD). */
 tinyasr_models *tinyasr_load(const uint8_t *asr, size_t asr_len, const uint8_t *vad, size_t vad_len, char *err,
@@ -64,7 +104,15 @@ void tinyvoice_session_set_instant(tinyasr_session *s, uint32_t hop_ms);
 void tinyvoice_session_set_vad_skip(tinyasr_session *s, int enabled);
 /* Auto-commit finalized sentences on speech pause so live voice typing never needs a Stop button. */
 void tinyvoice_session_set_auto_commit(tinyasr_session *s, int enabled);
+/* Force a soft commit after max_ms of continuous open speech to bound RAM/latency (0 = unlimited). */
+void tinyvoice_session_set_max_utterance_ms(tinyasr_session *s, uint32_t max_ms);
+/* VAD aggressiveness: 0=sensitive (quiet voices), 1=balanced (default), 2=aggressive (battery saver). */
+void tinyvoice_session_set_vad_aggressiveness(tinyasr_session *s, int level);
 void tinyasr_session_free(tinyasr_session *s);
+
+/* Lightweight on-device Inverse Text Normalization (numbers, currency, time, percent, voice commands).
+ * Writes UTF-8 into out. Returns bytes written, or -1 on error. */
+int tinyvoice_itn(const char *lang, const char *text, char *out, size_t out_len);
 
 /* Full-context file transcription (bounded sliding window for long audio).
  * tinyasr_file_next returns JSON array of {"text","start","end"} or NULL when more audio is needed.
