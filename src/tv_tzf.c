@@ -333,8 +333,14 @@ static int load_linear_named(tzf_file *f, const char *wname, const char *bname, 
         out->k_pad = (int)t->row_pad;
         out->group = (int)t->group;
         out->n_groups = (int)t->n_groups;
-        out->q = (uint8_t *)tv_malloc(t->raw_len);
-        if (!src_read_at(&f->src, t->raw_off, out->q, t->raw_len)) return 0;
+        if (f->src.map && f->src.mem && t->raw_off <= f->src.total_len &&
+            t->raw_len <= f->src.total_len - t->raw_off) {
+            out->q = (uint8_t *)(uintptr_t)(f->src.mem + t->raw_off);
+            out->q_borrowed = 1;
+        } else {
+            out->q = (uint8_t *)tv_malloc(t->raw_len);
+            if (!src_read_at(&f->src, t->raw_off, out->q, t->raw_len)) return 0;
+        }
         out->s = read_scales_f32(f, t, (size_t)rows * t->n_groups);
         if (!out->s) {
             tv_linear_free(out);
@@ -897,6 +903,11 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
     if (!m) {
         tv_set_err(err, err_len, "out of memory");
         return NULL;
+    }
+    if (f->src.map_owned && f->src.map) {
+        m->mmap_base = f->src.map;
+        m->mmap_len = f->src.map_len;
+        f->src.map_owned = 0;
     }
     m->n_stacks = n_stacks;
     m->pos_dim = pos_dim;
@@ -1687,5 +1698,8 @@ void tinyasr_free(tinyasr_models *m) {
     }
     tv_fbank_free(&m->fb);
     tv_pool_destroy(m->pool);
+#if !defined(_WIN32)
+    if (m->mmap_base && m->mmap_base != MAP_FAILED) munmap(m->mmap_base, m->mmap_len);
+#endif
     free(m);
 }

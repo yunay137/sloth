@@ -183,6 +183,7 @@ typedef struct {
     uint16_t *s16; /* optional f16 scales for minimal RAM */
     float *f32; /* used only when TV_W_F32 */
     float *bias; /* length rows, or NULL */
+    uint8_t q_borrowed; /* 1 if q points into model mmap */
 } tv_linear;
 
 void tv_linear_free(tv_linear *l);
@@ -533,6 +534,8 @@ struct tinyasr_models {
 
     tv_fbank fb;
     tv_pool *pool;
+    void *mmap_base;
+    size_t mmap_len;
 };
 
 typedef struct {

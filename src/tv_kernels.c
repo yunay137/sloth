@@ -42,7 +42,7 @@ const char *tinyvoice_backend_name(void) {
 
 void tv_linear_free(tv_linear *l) {
     if (!l) return;
-    free(l->q);
+    if (!l->q_borrowed) free(l->q);
     free(l->s);
     free(l->s16);
     free(l->f32);
