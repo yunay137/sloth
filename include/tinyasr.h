@@ -113,6 +113,39 @@ void tinyasr_session_free(tinyasr_session *s);
 /* Lightweight on-device Inverse Text Normalization (numbers, currency, time, percent, voice commands).
  * Writes UTF-8 into out. Returns bytes written, or -1 on error. */
 int tinyvoice_itn(const char *lang, const char *text, char *out, size_t out_len);
+/* Full-context second pass over the open utterance (default on). beam on the session is used here. */
+void tinyvoice_session_set_second_pass(tinyasr_session *s, int enabled);
+/* Smart punctuation and casing on committed / partial words (default on). */
+void tinyvoice_session_set_punctuate(tinyasr_session *s, int enabled);
+
+/* On-device punctuation and capitalisation. Writes UTF-8 into out. Returns bytes written, or -1. */
+int tinyvoice_punctuate(const char *lang, const char *text, char *out, size_t out_len);
+
+/* Versioned vocabulary pack, independent of the acoustic model.
+ * File format (UTF-8):
+ *   # tinyvoice-vocab 1
+ *   # pack-id: apps-tech
+ *   # version: 2027.01.01
+ *   Output <TAB> boost <TAB> spoken1,spoken2 <TAB> langs
+ * Load a newer pack at runtime; no model reload is required. */
+typedef struct tinyvoice_vocab tinyvoice_vocab;
+tinyvoice_vocab *tinyvoice_vocab_create(void);
+void tinyvoice_vocab_free(tinyvoice_vocab *v);
+int tinyvoice_vocab_load_file(tinyvoice_vocab *v, const char *path, char *err, size_t err_len);
+int tinyvoice_vocab_load_mem(tinyvoice_vocab *v, const char *text, size_t len, char *err, size_t err_len);
+const char *tinyvoice_vocab_version(const tinyvoice_vocab *v);
+const char *tinyvoice_vocab_pack_id(const tinyvoice_vocab *v);
+/* User dictionary entry. lang NULL or "*" applies to every language. */
+int tinyvoice_vocab_add(tinyvoice_vocab *v, const char *lang, const char *spoken,
+                        const char *output, float boost);
+/* On-device personal names. The engine never writes these to disk and never
+ * sends them anywhere. Call only after the user has granted contact access.
+ * Passing a display name boosts the full name and each token of 3+ characters. */
+int tinyvoice_vocab_add_contact(tinyvoice_vocab *v, const char *display_name);
+void tinyvoice_vocab_clear_contacts(tinyvoice_vocab *v);
+void tinyvoice_session_set_vocab(tinyasr_session *s, const tinyvoice_vocab *v);
+void tinyvoice_file_set_vocab(tinyasr_file *f, const tinyvoice_vocab *v);
+void tinyvoice_file_set_punctuate(tinyasr_file *f, int enabled);
 
 /* Full-context file transcription (bounded sliding window for long audio).
  * tinyasr_file_next returns JSON array of {"text","start","end"} or NULL when more audio is needed.

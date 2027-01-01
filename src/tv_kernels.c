@@ -1005,6 +1005,21 @@ void tv_gelu(float *x, size_t n) {
     }
 }
 
+void tv_silu(float *x, size_t n) {
+    for (size_t i = 0; i < n; i++) x[i] = x[i] * tv_sigmoid(x[i]);
+}
+
+void tv_swash(float *x, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        float v = x[i];
+        x[i] = 0.25f * tv_softplus(4.0f * v - 1.0f) - 0.08f * v - 0.07831542f;
+    }
+}
+
+void tv_sigmoid_inplace(float *x, size_t n) {
+    for (size_t i = 0; i < n; i++) x[i] = tv_sigmoid(x[i]);
+}
+
 void tv_tanh_inplace(float *x, size_t n) {
     size_t i = 0;
 #if defined(TV_USE_AVX2)

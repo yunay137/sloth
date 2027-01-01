@@ -647,18 +647,181 @@ static int str_has_char(const char *haystack, uint32_t cp) {
     return 0;
 }
 
+static int load_scalar_f32(tzf_file *f, const char *name, float *out) {
+    float *v = load_tensor_f32(f, name, 1);
+    if (!v) {
+        /* some scalars are stored with empty dims */
+        tzf_meta *t = find_tensor(f, name);
+        if (!t) return 0;
+        v = load_tensor_f32(f, name, 0);
+        if (!v) return 0;
+    }
+    *out = v[0];
+    free(v);
+    return 1;
+}
+
+static int load_zapformer(tzf_file *f, tinyasr_models *m) {
+    int32_t n_stacks = m->n_stacks;
+    int32_t d0 = 0, out_ds = 2;
+    if (!cfg_get(f, "encoder_dim.0", &d0) || d0 < 4) return 0;
+    cfg_get(f, "output_downsampling_factor", &out_ds);
+    if (out_ds < 1) out_ds = 2;
+    m->is_zap = 1;
+    m->d0 = d0;
+    m->enc_dim = d0 * out_ds;
+    m->zap.d0 = d0;
+    m->zap.enc_dim = m->enc_dim;
+    m->zap.out_ds = out_ds;
+    m->zap.n_stacks = n_stacks;
+    m->zap.ds_max = 1;
+    m->zap.stacks = (tv_zap_stack *)tv_calloc((size_t)n_stacks, sizeof(tv_zap_stack));
+
+    if (!load_conv_linear(f, "encoder_embed.conv.0", 16, 1, &m->zap.embed.c0)) return 0;
+    if (!load_conv_linear(f, "encoder_embed.conv.3", 64, 16, &m->zap.embed.c1)) return 0;
+    if (!load_conv_linear(f, "encoder_embed.conv.5", TV_SUB_C3, 64, &m->zap.embed.c2)) return 0;
+    float *dww = load_tensor_f32(f, "encoder_embed.convnext.depthwise_conv.weight", TV_SUB_C3 * 49);
+    if (!dww) return 0;
+    m->zap.embed.dw_w = transpose_2d(dww, TV_SUB_C3, 49);
+    m->zap.embed.dw_b = load_tensor_f32(f, "encoder_embed.convnext.depthwise_conv.bias", TV_SUB_C3);
+    if (!m->zap.embed.dw_b) return 0;
+    if (!load_linear(f, "encoder_embed.convnext.pointwise_conv1", 1, 0, TV_SUB_C3, &m->zap.embed.pw1)) return 0;
+    if (!load_linear(f, "encoder_embed.convnext.pointwise_conv2", 1, TV_SUB_C3, m->zap.embed.pw1.rows, &m->zap.embed.pw2)) return 0;
+
+    {
+        int ok = TV_SUB_FW * TV_SUB_C3;
+        tzf_meta *ot = find_tensor(f, "encoder_embed.out.weight");
+        if (!ot || (int)ot->dims[0] != d0 || (int)(meta_numel(ot) / ot->dims[0]) != ok) return 0;
+        tv_linear *eo = &m->zap.embed.out;
+        eo->rows = d0; eo->cols = ok; eo->k_pad = ok; eo->group = ok; eo->n_groups = 1;
+        float *raw = load_tensor_f32(f, "encoder_embed.out.weight", (size_t)d0 * ok);
+        if (!raw) return 0;
+        float *perm = (float *)tv_malloc((size_t)d0 * ok * sizeof(float));
+        for (int r = 0; r < d0; r++) {
+            for (int p = 0; p < ok; p++) {
+                int src_p = (p % TV_SUB_C3) * TV_SUB_FW + (p / TV_SUB_C3);
+                perm[r * ok + p] = raw[r * ok + src_p];
+            }
+        }
+        free(raw);
+        eo->kind = TV_W_F32;
+        eo->f32 = perm;
+        eo->bias = load_tensor_f32(f, "encoder_embed.out.bias", (size_t)d0);
+        if (!eo->bias) return 0;
+    }
+
+    for (int s = 0; s < n_stacks; s++) {
+        char k[192], base[64];
+        int32_t dim, nl, ds, heads, qd, pd, vd, kernel;
+        snprintf(k, sizeof(k), "encoder_dim.%d", s); if (!cfg_get(f, k, &dim)) return 0;
+        snprintf(k, sizeof(k), "num_encoder_layers.%d", s); if (!cfg_get(f, k, &nl)) return 0;
+        snprintf(k, sizeof(k), "downsampling_factor.%d", s); if (!cfg_get(f, k, &ds)) return 0;
+        snprintf(k, sizeof(k), "num_heads.%d", s); if (!cfg_get(f, k, &heads)) return 0;
+        snprintf(k, sizeof(k), "query_head_dim.%d", s); if (!cfg_get(f, k, &qd)) return 0;
+        snprintf(k, sizeof(k), "pos_head_dim.%d", s); if (!cfg_get(f, k, &pd)) return 0;
+        snprintf(k, sizeof(k), "value_head_dim.%d", s); if (!cfg_get(f, k, &vd)) return 0;
+        snprintf(k, sizeof(k), "cnn_module_kernel.%d", s); if (!cfg_get(f, k, &kernel)) kernel = 0;
+        if (ds > m->zap.ds_max) m->zap.ds_max = ds;
+        tv_zap_stack *st = &m->zap.stacks[s];
+        st->ds = ds; st->dim = dim; st->n_layers = nl;
+        snprintf(base, sizeof(base), "encoder.encoders.%d", s);
+        snprintf(k, sizeof(k), "%s.proj.weight", base);
+        float *pw = load_tensor_f32(f, k, (size_t)dim * d0 * ds);
+        if (!pw) return 0;
+        st->proj.kind = TV_W_F32; st->proj.rows = dim; st->proj.cols = d0 * ds;
+        st->proj.k_pad = d0 * ds; st->proj.group = d0 * ds; st->proj.n_groups = 1; st->proj.f32 = pw;
+        float *pwt = (float *)tv_malloc((size_t)dim * d0 * ds * sizeof(float));
+        for (int r = 0; r < dim; r++)
+            for (int c = 0; c < d0 * ds; c++)
+                pwt[c * dim + r] = pw[r * (d0 * ds) + c];
+        st->proj_t.kind = TV_W_F32; st->proj_t.rows = d0 * ds; st->proj_t.cols = dim;
+        st->proj_t.k_pad = dim; st->proj_t.group = dim; st->proj_t.n_groups = 1; st->proj_t.f32 = pwt;
+        snprintf(k, sizeof(k), "%s.input_scale", base);
+        if (!load_scalar_f32(f, k, &st->input_scale)) return 0;
+        snprintf(k, sizeof(k), "%s.residual_scales", base);
+        st->residual_scales = load_tensor_f32(f, k, (size_t)nl + 1);
+        if (!st->residual_scales) return 0;
+        st->layers = (tv_zap_layer *)tv_calloc((size_t)nl, sizeof(tv_zap_layer));
+        for (int l = 0; l < nl; l++) {
+            tv_zap_layer *ly = &st->layers[l];
+            char p[192];
+            snprintf(p, sizeof(p), "%s.layers.%d.feed_forward1", base, l);
+            if (!load_linear(f, p, 1, 0, dim, &ly->ff1.in_proj)) {
+                /* names are prefix.in_proj */
+            }
+            snprintf(k, sizeof(k), "%s.layers.%d.feed_forward1.in_proj", base, l);
+            if (!load_linear(f, k, 1, 0, dim, &ly->ff1.in_proj)) return 0;
+            snprintf(k, sizeof(k), "%s.layers.%d.feed_forward1.out_proj", base, l);
+            if (!load_linear(f, k, 1, dim, ly->ff1.in_proj.rows, &ly->ff1.out_proj)) return 0;
+            snprintf(k, sizeof(k), "%s.layers.%d.self_attn.in_norm.scale", base, l);
+            if (!load_scalar_f32(f, k, &ly->attn.in_norm.scale)) return 0;
+            snprintf(k, sizeof(k), "%s.layers.%d.self_attn.in_norm.eps", base, l);
+            float eps = 1e-5f;
+            load_scalar_f32(f, k, &eps);
+            ly->attn.in_norm.eps2 = eps * eps;
+            if (ly->attn.in_norm.eps2 < 1e-12f) ly->attn.in_norm.eps2 = 1e-12f;
+            snprintf(k, sizeof(k), "%s.layers.%d.self_attn.qkp_in_proj", base, l);
+            if (!load_linear(f, k, 1, heads * (2 * qd + pd), dim, &ly->attn.qkp_in_proj)) return 0;
+            snprintf(k, sizeof(k), "%s.layers.%d.self_attn.rel_pos.weight", base, l);
+            ly->attn.rel_w = load_tensor_f32(f, k, (size_t)heads * pd * 128);
+            if (!ly->attn.rel_w) return 0;
+            snprintf(k, sizeof(k), "%s.layers.%d.self_attn.vg_in_proj", base, l);
+            if (!load_linear(f, k, 1, 3 * heads * vd, dim, &ly->attn.vg_in_proj)) return 0;
+            snprintf(k, sizeof(k), "%s.layers.%d.self_attn.weighted_mean.weights", base, l);
+            ly->attn.wm_w = load_tensor_f32(f, k, (size_t)heads * vd);
+            if (!ly->attn.wm_w) return 0;
+            snprintf(k, sizeof(k), "%s.layers.%d.self_attn.out_proj", base, l);
+            if (!load_linear(f, k, 1, dim, heads * vd, &ly->attn.out_proj)) return 0;
+            ly->attn.heads = heads; ly->attn.qd = qd; ly->attn.pd = pd; ly->attn.vd = vd;
+            if (kernel > 0) {
+                ly->has_conv = 1;
+                snprintf(k, sizeof(k), "%s.layers.%d.conv_module.in_proj", base, l);
+                if (!load_linear(f, k, 1, 2 * dim, dim, &ly->conv.in_proj)) return 0;
+                snprintf(k, sizeof(k), "%s.layers.%d.conv_module.depthwise_conv.weight", base, l);
+                float *cw = load_tensor_f32(f, k, (size_t)dim * kernel);
+                if (!cw) return 0;
+                ly->conv.dw_w = transpose_2d(cw, dim, kernel);
+                snprintf(k, sizeof(k), "%s.layers.%d.conv_module.weighted_mean.weights", base, l);
+                ly->conv.wm_w = load_tensor_f32(f, k, (size_t)dim);
+                if (!ly->conv.wm_w) return 0;
+                snprintf(k, sizeof(k), "%s.layers.%d.conv_module.out_proj", base, l);
+                if (!load_linear(f, k, 1, dim, dim, &ly->conv.out_proj)) return 0;
+                ly->conv.dim = dim; ly->conv.kernel = kernel;
+                snprintf(k, sizeof(k), "%s.layers.%d.feed_forward2.in_proj", base, l);
+                if (!load_linear(f, k, 1, 0, dim, &ly->ff2.in_proj)) return 0;
+                snprintf(k, sizeof(k), "%s.layers.%d.feed_forward2.out_proj", base, l);
+                if (!load_linear(f, k, 1, dim, ly->ff2.in_proj.rows, &ly->ff2.out_proj)) return 0;
+            }
+            snprintf(k, sizeof(k), "%s.layers.%d.norm.scale", base, l);
+            if (!load_scalar_f32(f, k, &ly->norm.scale)) return 0;
+            snprintf(k, sizeof(k), "%s.layers.%d.norm.offset", base, l);
+            if (!load_scalar_f32(f, k, &ly->norm.offset)) return 0;
+            snprintf(k, sizeof(k), "%s.layers.%d.norm.ballast_rms", base, l);
+            float brms = 1.0f, bfr = 0.0f;
+            if (!load_scalar_f32(f, k, &brms)) return 0;
+            snprintf(k, sizeof(k), "%s.layers.%d.norm.ballast_frames", base, l);
+            if (!load_scalar_f32(f, k, &bfr)) return 0;
+            ly->norm.ballast_frames = 100.0f * fabsf(bfr);
+            ly->norm.ballast_sum = ly->norm.ballast_frames * brms * brms;
+        }
+    }
+    if (m->zap.ds_max % out_ds != 0) return 0;
+    if (!load_scalar_f32(f, "encoder.out_norm.scale", &m->zap.out_norm.scale)) return 0;
+    float oeps = 1e-5f;
+    load_scalar_f32(f, "encoder.out_norm.eps", &oeps);
+    m->zap.out_norm.eps2 = oeps * oeps;
+    if (m->zap.out_norm.eps2 < 1e-12f) m->zap.out_norm.eps2 = 1e-12f;
+    return 1;
+}
+
 static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_len) {
     int32_t arch = 0;
     cfg_get(f, "arch", &arch);
     const char *arch_txt = txt_get(f, "arch");
-    if (arch == 1 || (arch_txt && strcmp(arch_txt, "zapformer") == 0)) {
-        tv_set_err(err, err_len, "zapformer arch is not yet enabled in tinyvoice v1 (use Zipformer2 .tzf models)");
-        return NULL;
-    }
+    int is_zap = (arch == 1 || (arch_txt && strcmp(arch_txt, "zapformer") == 0));
 
     int32_t n_stacks = 0, pos_dim = 0, left = 0, chunk = 0, context = 0, n_langs = 0, shared = 0, lang_size = 0;
     if (!cfg_get(f, "n_stacks", &n_stacks) ||
-        !cfg_get(f, "pos_dim", &pos_dim) ||
         !cfg_get(f, "left_context", &left) ||
         !cfg_get(f, "chunk", &chunk) ||
         !cfg_get(f, "context", &context) ||
@@ -668,8 +831,12 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
         tv_set_err(err, err_len, "model file: missing required Zipformer config");
         return NULL;
     }
+    if (!is_zap && !cfg_get(f, "pos_dim", &pos_dim)) {
+        tv_set_err(err, err_len, "model file: missing required Zipformer config");
+        return NULL;
+    }
     if (n_stacks < 1 || n_stacks > 16 ||
-        pos_dim < 2 || pos_dim > 1024 ||
+        (!is_zap && (pos_dim < 2 || pos_dim > 1024)) ||
         left < 0 || left > 1024 ||
         chunk < 1 || chunk > 512 ||
         context < 1 || context > 16 ||
@@ -696,11 +863,13 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
     m->chunk = chunk;
     m->context = context;
     m->n_langs = n_langs;
-    m->stacks = (tv_stack *)tv_calloc((size_t)n_stacks, sizeof(tv_stack));
-    if (!m->stacks) {
-        tinyasr_free(m);
-        tv_set_err(err, err_len, "out of memory");
-        return NULL;
+    if (!is_zap) {
+        m->stacks = (tv_stack *)tv_calloc((size_t)n_stacks, sizeof(tv_stack));
+        if (!m->stacks) {
+            tinyasr_free(m);
+            tv_set_err(err, err_len, "out of memory");
+            return NULL;
+        }
     }
     tv_fbank_init(&m->fb);
     m->pool = tv_pool_create(1);
@@ -708,6 +877,15 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
         tinyasr_free(m);
         tv_set_err(err, err_len, "out of memory");
         return NULL;
+    }
+
+    if (is_zap) {
+        if (!load_zapformer(f, m)) {
+            tv_set_err(err, err_len, "model file: invalid Zapformer tensors");
+            tinyasr_free(m);
+            return NULL;
+        }
+        goto after_encoder;
     }
 
     for (int s = 0; s < n_stacks; s++) {
@@ -930,6 +1108,7 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
     }
     if (!load_bias_norm(f, "encoder_embed.out_norm", m->d0, &m->embed.norm)) goto fail;
 
+after_encoder:
     /* Languages */
     m->langs = (tv_lang_info *)tv_calloc((size_t)n_langs, sizeof(tv_lang_info));
     if (!m->langs) goto fail;
@@ -1005,29 +1184,66 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
 
     /* Decoder grouped conv (packed into ((g * k + ki) * 4 + i) * 4 + l) */
     {
-        float *dc_raw = load_tensor_f32(f, "decoder.conv.weight", (size_t)dec_dim * 4 * context);
+        int32_t conv2_k = 0;
+        cfg_get(f, "dec_conv2_k", &conv2_k);
+        int k1 = context;
+        if (conv2_k > 1) k1 = context + 1 - conv2_k;
+        if (k1 < 1) goto fail;
+        float *dc_raw = load_tensor_f32(f, "decoder.conv.weight", (size_t)dec_dim * 4 * k1);
         if (!dc_raw) goto fail;
         int ng = dec_dim / 4;
         m->dec_conv_dim = dec_dim;
-        m->dec_conv_k = context;
-        m->dec_conv_packed = (float *)tv_calloc((size_t)ng * context * 16, sizeof(float));
+        m->dec_conv_k = k1;
+        m->dec_conv_packed = (float *)tv_calloc((size_t)ng * k1 * 16, sizeof(float));
         for (int g = 0; g < ng; g++) {
             for (int l = 0; l < 4; l++) {
                 int o = g * 4 + l;
                 for (int i = 0; i < 4; i++) {
-                    for (int k = 0; k < context; k++) {
-                        m->dec_conv_packed[(g * context + k) * 16 + i * 4 + l] = dc_raw[(o * 4 + i) * context + k];
+                    for (int k = 0; k < k1; k++) {
+                        m->dec_conv_packed[(g * k1 + k) * 16 + i * 4 + l] = dc_raw[(o * 4 + i) * k1 + k];
                     }
                 }
             }
         }
         free(dc_raw);
+        if (conv2_k > 1 && find_tensor(f, "decoder.conv2_dw.weight")) {
+            m->has_conv2 = 1;
+            m->conv2.k2 = conv2_k;
+            m->conv2.dw_w = load_tensor_f32(f, "decoder.conv2_dw.weight", (size_t)dec_dim * conv2_k);
+            m->conv2.dw_b = load_tensor_f32(f, "decoder.conv2_dw.bias", (size_t)dec_dim);
+            if (!m->conv2.dw_w || !m->conv2.dw_b) goto fail;
+            if (!load_linear(f, "decoder.conv2_in", 1, dec_dim, dec_dim, &m->conv2.lin_in)) goto fail;
+            if (!load_linear(f, "decoder.conv2_out", 0, dec_dim, dec_dim / 2, &m->conv2.lin_out)) goto fail;
+            if (!load_scalar_f32(f, "decoder.conv2_gate.g", &m->conv2.gate)) goto fail;
+        }
+    }
+
+    if (find_tensor(f, "decoder.lstm.weight_ih_l0")) {
+        tzf_meta *bhh = find_tensor(f, "decoder.lstm.bias_hh_l0");
+        if (!bhh) goto fail;
+        int hidden = (int)meta_numel(bhh) / 4;
+        m->lstm.hidden = hidden;
+        if (!load_linear_named(f, "decoder.lstm.weight_ih_l0", NULL, 4 * hidden, dec_dim, &m->lstm.ih)) goto fail;
+        float *b1 = load_tensor_f32(f, "decoder.lstm.bias_ih_l0", (size_t)4 * hidden);
+        float *b2 = load_tensor_f32(f, "decoder.lstm.bias_hh_l0", (size_t)4 * hidden);
+        if (!b1 || !b2) { free(b1); free(b2); goto fail; }
+        m->lstm.ih.bias = (float *)tv_malloc((size_t)4 * hidden * sizeof(float));
+        for (int i = 0; i < 4 * hidden; i++) m->lstm.ih.bias[i] = b1[i] + b2[i];
+        free(b1); free(b2);
+        if (!load_linear_named(f, "decoder.lstm.weight_hh_l0", NULL, 4 * hidden, hidden, &m->lstm.hh)) goto fail;
+        if (!load_linear_named(f, "decoder.lstm_proj.weight", NULL, dec_dim, hidden, &m->lstm.proj)) goto fail;
+        if (!load_scalar_f32(f, "decoder.lstm_gate_m.g", &m->lstm.gate)) goto fail;
+        m->has_lstm = 1;
     }
 
     /* Joiner */
     if (!load_linear(f, "joiner.encoder_proj", 1, 0, m->enc_dim, &m->joiner.enc)) goto fail;
     m->joiner_dim = m->joiner.enc.rows;
     if (!load_linear(f, "joiner.decoder_proj", 1, m->joiner_dim, dec_dim, &m->joiner.dec)) goto fail;
+    if (find_tensor(f, "joiner.duration_linear.weight")) {
+        if (!load_linear(f, "joiner.duration_linear", 1, 0, m->joiner_dim, &m->dur)) goto fail;
+        if (m->dur.rows >= 2) m->has_dur = 1;
+    }
 
     /* Per-language sliced joiner output linear */
     {
@@ -1316,6 +1532,20 @@ void tinyasr_free(tinyasr_models *m) {
     free(m->dec_emb.s);
     free(m->dec_emb.f32);
     free(m->dec_conv_packed);
+
+    if (m->is_zap) tv_zap_free(&m->zap);
+    if (m->has_dur) tv_linear_free(&m->dur);
+    if (m->has_lstm) {
+        tv_linear_free(&m->lstm.ih);
+        tv_linear_free(&m->lstm.hh);
+        tv_linear_free(&m->lstm.proj);
+    }
+    if (m->has_conv2) {
+        free(m->conv2.dw_w);
+        free(m->conv2.dw_b);
+        tv_linear_free(&m->conv2.lin_in);
+        tv_linear_free(&m->conv2.lin_out);
+    }
 
     tv_linear_free(&m->joiner.enc);
     tv_linear_free(&m->joiner.dec);

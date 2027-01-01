@@ -793,6 +793,7 @@ static float *embed_convs(const tinyasr_models *m, const float *feats, int t, in
 }
 
 float *tv_encode_full(const tinyasr_models *m, const float *feats, int t, int lang, int *out_te) {
+    if (m && m->is_zap) return tv_zap_encode(m, feats, t, lang, 0, 0, out_te);
     int tc = 0;
     float *rows = embed_convs(m, feats, t, 3, &tc);
     if (tc <= 0) {
