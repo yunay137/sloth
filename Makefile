@@ -3,7 +3,12 @@ CFLAGS  ?= -O3 -std=c11 -Wall -Wextra -Wpedantic -fPIC -D_POSIX_C_SOURCE=200809L
 LDFLAGS ?= -lm -lpthread
 
 UNAME_M := $(shell uname -m)
-ifeq ($(ARCH_FLAGS),)
+ifeq ($(SCALAR),1)
+  ARCH_FLAGS := -DTV_FORCE_SCALAR
+  ifeq ($(UNAME_M),x86_64)
+    ARCH_FLAGS += -march=x86-64 -mno-avx -mno-avx2 -mno-fma
+  endif
+else ifeq ($(ARCH_FLAGS),)
   ifeq ($(UNAME_M),x86_64)
     ARCH_FLAGS := -mavx2 -mfma -mf16c
   else ifeq ($(UNAME_M),aarch64)
@@ -22,7 +27,7 @@ LIB_SO   := libtinyvoice.so
 CLI      := tinyvoice
 TEST_BIN := test_kernels
 
-.PHONY: all clean test
+.PHONY: all clean test lint format budget asan
 
 all: $(LIB_A) $(LIB_SO) $(CLI)
 
@@ -43,6 +48,26 @@ $(TEST_BIN): tests/test_kernels.c $(LIB_A)
 
 test: $(TEST_BIN)
 	./$(TEST_BIN)
+
+lint:
+	python3 scripts/lint_src.py
+	clang-format --dry-run --Werror src/*.c src/*.h include/*.h cli/*.c tests/*.c
+	cppcheck --std=c11 --enable=warning,performance,portability --inline-suppr \
+		-Iinclude -Isrc --error-exitcode=1 --suppress=invalidPointerCast \
+		src cli tests
+	clang-tidy src/*.c cli/*.c tests/*.c --quiet --warnings-as-errors='*' -- -std=c11 \
+		-Iinclude -Isrc -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE $(ARCH_FLAGS)
+
+format:
+	clang-format -i src/*.c src/*.h include/*.h cli/*.c tests/*.c
+
+budget: $(LIB_SO) $(CLI)
+	./scripts/check_budget.sh
+
+asan:
+	$(MAKE) clean
+	$(MAKE) test CC=gcc CFLAGS="-O1 -g -std=c11 -Wall -Wextra -Wpedantic -fPIC -fno-omit-frame-pointer -fsanitize=address,undefined -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE" \
+		LDFLAGS="-lm -lpthread -fsanitize=address,undefined"
 
 clean:
 	rm -f $(OBJS) $(LIB_A) $(LIB_SO) $(CLI) $(TEST_BIN)

@@ -10,16 +10,16 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TV_FBANK_BINS   80
-#define TV_FBANK_LEN    400
-#define TV_FBANK_SHIFT  160
-#define TV_FBANK_FFT    512
-#define TV_SAMPLE_RATE  16000
-#define TV_SUB_FW       19
-#define TV_SUB_C3       128
-#define TV_HEAD_K       50
-#define TV_EOU_TOKEN    12
-#define TV_MAX_SYM      3
+#define TV_FBANK_BINS 80
+#define TV_FBANK_LEN 400
+#define TV_FBANK_SHIFT 160
+#define TV_FBANK_FFT 512
+#define TV_SAMPLE_RATE 16000
+#define TV_SUB_FW 19
+#define TV_SUB_C3 128
+#define TV_HEAD_K 50
+#define TV_EOU_TOKEN 12
+#define TV_MAX_SYM 3
 
 /* ---------- Math helpers ---------- */
 static inline float tv_f16_to_f32(uint16_t h) {
@@ -54,9 +54,7 @@ static inline float tv_fast_exp(float x) {
     return expf(x);
 }
 
-static inline float tv_sigmoid(float x) {
-    return 1.0f / (1.0f + tv_fast_exp(-x));
-}
+static inline float tv_sigmoid(float x) { return 1.0f / (1.0f + tv_fast_exp(-x)); }
 
 static inline float tv_softplus(float x) {
     float ax = x < 0.0f ? -x : x;
@@ -73,18 +71,12 @@ static inline float tv_erf_approx(float x) {
 }
 
 static inline void tv_set_err(char *err, size_t err_len, const char *msg) {
-    if (err && err_len > 0) {
-        snprintf(err, err_len, "%s", msg ? msg : "unknown error");
-    }
+    if (err && err_len > 0) { snprintf(err, err_len, "%s", msg ? msg : "unknown error"); }
 }
 
-static inline void *tv_malloc(size_t n) {
-    return malloc(n ? n : 1);
-}
+static inline void *tv_malloc(size_t n) { return malloc(n ? n : 1); }
 
-static inline void *tv_calloc(size_t count, size_t size) {
-    return calloc(count ? count : 1, size ? size : 1);
-}
+static inline void *tv_calloc(size_t count, size_t size) { return calloc(count ? count : 1, size ? size : 1); }
 
 /* Resize *ptr to n bytes. On failure the original pointer is left unchanged. */
 static inline int tv_realloc(void **ptr, size_t n) {
@@ -103,10 +95,11 @@ typedef struct {
     size_t off;
 } tv_arena;
 
-static inline void tv_arena_init(tv_arena *a, size_t cap) {
+static inline int tv_arena_init(tv_arena *a, size_t cap) {
     a->base = (uint8_t *)tv_malloc(cap);
-    a->cap = cap;
+    a->cap = a->base ? cap : 0;
     a->off = 0;
+    return a->base != NULL;
 }
 
 static inline void tv_arena_free(tv_arena *a) {
@@ -121,11 +114,13 @@ static inline void tv_arena_reset(tv_arena *a, size_t mark) { a->off = mark; }
 
 static inline float *tv_arena_alloc_f32(tv_arena *a, size_t count) {
     size_t bytes = count * sizeof(float);
-    size_t aligned = (a->off + 31u) & ~(size_t)31u;
-    if (a && a->base && aligned + bytes <= a->cap) {
-        float *p = (float *)(a->base + aligned);
-        a->off = aligned + bytes;
-        return p;
+    if (a && a->base) {
+        size_t aligned = (a->off + 31u) & ~(size_t)31u;
+        if (aligned + bytes <= a->cap) {
+            float *p = (float *)(a->base + aligned);
+            a->off = aligned + bytes;
+            return p;
+        }
     }
     return (float *)tv_malloc(bytes ? bytes : sizeof(float));
 }
@@ -153,22 +148,23 @@ void tv_pool_run(tv_pool *p, size_t count, size_t work, tinyasr_task task, void 
 /* ---------- Quantized matrix / Linear layer ---------- */
 typedef enum {
     TV_W_F32 = 0,
-    TV_W_I8  = 1, /* int8 codes [rows * k_pad], f32 scales [rows * (k_pad / group)] */
-    TV_W_I4  = 2  /* packed uint8 nibbles [rows * (k_pad / 2)] (lo = c+8), f32 scales [rows * (k_pad / group)] */
+    TV_W_I8 = 1, /* int8 codes [rows * k_pad], f32 scales [rows * (k_pad / group)] */
+    TV_W_I4 = 2 /* packed uint8 nibbles [rows * (k_pad / 2)] (lo = c+8), f32 scales [rows * (k_pad / group)] */
 } tv_wkind;
 
 typedef struct {
     tv_wkind kind;
-    int rows;      /* out features (N) */
-    int cols;      /* in features (K) */
-    int k_pad;     /* padded K (multiple of group for quantized) */
-    int group;     /* group size (64 for i4g64, cols for per-row i8) */
-    int n_groups;  /* k_pad / group */
-    uint8_t *q;    /* raw packed int4 or int8 codes (stays quantized in RAM!) */
-    float *s;      /* scales (converted from f16 to f32? Wait: f16 saves half RAM, or f32 avoids conv in inner loop; 60M/64*2 = 1.8MB f16 vs 3.6MB f32) */
+    int rows; /* out features (N) */
+    int cols; /* in features (K) */
+    int k_pad; /* padded K (multiple of group for quantized) */
+    int group; /* group size (64 for i4g64, cols for per-row i8) */
+    int n_groups; /* k_pad / group */
+    uint8_t *q; /* raw packed int4 or int8 codes (stays quantized in RAM!) */
+    float *
+        s; /* scales (converted from f16 to f32? Wait: f16 saves half RAM, or f32 avoids conv in inner loop; 60M/64*2 = 1.8MB f16 vs 3.6MB f32) */
     uint16_t *s16; /* optional f16 scales for minimal RAM */
-    float *f32;    /* used only when TV_W_F32 */
-    float *bias;   /* length rows, or NULL */
+    float *f32; /* used only when TV_W_F32 */
+    float *bias; /* length rows, or NULL */
 } tv_linear;
 
 void tv_linear_free(tv_linear *l);
@@ -203,7 +199,8 @@ void tv_fbank_free(tv_fbank *fb);
 size_t tv_fbank_num_frames(size_t n_samples);
 size_t tv_fbank_num_ready(size_t n_samples);
 void tv_fbank_frame(const tv_fbank *fb, const float *x, size_t len, size_t off, size_t frame_idx, float *out80);
-void tv_fbank_frames(const tv_fbank *fb, const float *x, size_t len, size_t off, size_t lo, size_t hi, float *out, tv_pool *pool);
+void tv_fbank_frames(const tv_fbank *fb, const float *x, size_t len, size_t off, size_t lo, size_t hi, float *out,
+                     tv_pool *pool);
 
 /* ---------- Lightweight Streaming VAD ---------- */
 typedef struct {
@@ -267,9 +264,9 @@ typedef struct {
     tv_linear inp;
     float *causal_w; /* half x dim */
     float *causal_b; /* dim */
-    float *chunk_w;  /* kernel x dim */
-    float *chunk_b;  /* dim */
-    float *scale;    /* 2 x kernel x dim */
+    float *chunk_w; /* kernel x dim */
+    float *chunk_b; /* dim */
+    float *scale; /* 2 x kernel x dim */
     tv_linear out;
     int dim;
     int kernel;
@@ -292,7 +289,7 @@ typedef struct {
     int n_layers;
     int dim;
     int ds;
-    float *down;    /* len ds */
+    float *down; /* len ds */
     float *combine; /* len dim */
 } tv_stack;
 
@@ -300,8 +297,8 @@ typedef struct {
     tv_linear c0; /* 1->8, 3x3 */
     tv_linear c1; /* 8->32, 3x3 s2 */
     tv_linear c2; /* 32->128, 3x3 s(1,2) */
-    float *dw_w;  /* 49 x 128 */
-    float *dw_b;  /* 128 */
+    float *dw_w; /* 49 x 128 */
+    float *dw_b; /* 128 */
     tv_linear pw1;
     tv_linear pw2;
     tv_linear out; /* 19*128 -> d0 (permuted) */
@@ -322,27 +319,27 @@ typedef struct {
 typedef struct {
     tv_linear enc;
     tv_linear dec;
-    tv_linear *out;       /* per lang */
-    uint32_t **out_ids;   /* per lang: maps local idx -> global vocab id */
-    int *out_len;         /* per lang */
+    tv_linear *out; /* per lang */
+    uint32_t **out_ids; /* per lang: maps local idx -> global vocab id */
+    int *out_len; /* per lang */
 } tv_joiner;
 
 typedef struct {
-    uint8_t *q;  /* [vocab * dec_dim] if i8 */
-    float *s;    /* [vocab] if i8 */
-    float *f32;  /* [vocab * dec_dim] if f32 */
+    uint8_t *q; /* [vocab * dec_dim] if i8 */
+    float *s; /* [vocab] if i8 */
+    float *f32; /* [vocab * dec_dim] if f32 */
     int vocab;
     int dim;
     int is_i8;
 } tv_emb;
 
 typedef struct {
-    float *key;    /* left * heads * qd */
+    float *key; /* left * heads * qd */
     float *nonlin; /* left * hid */
-    float *val1;   /* left * vdim1 */
-    float *val2;   /* left * vdim2 */
-    float *conv1;  /* (k/2) * dim */
-    float *conv2;  /* (k/2) * dim */
+    float *val1; /* left * vdim1 */
+    float *val2; /* left * vdim2 */
+    float *conv1; /* (k/2) * dim */
+    float *conv2; /* (k/2) * dim */
     /* Cached relative positional projection (invariant for fixed chunk left+t) */
     float *pos_pt; /* heads * pd * np (pre-transposed for fast dot product) */
     int pos_left;
@@ -442,13 +439,12 @@ float *tv_load_wav_16k(const char *path, size_t *out_n);
 float *tv_encode_full(const tinyasr_models *m, const float *feats, int t, int lang, int *out_te);
 tv_stack_state *tv_stream_states_new(const tinyasr_models *m);
 void tv_stream_states_free(const tinyasr_models *m, tv_stack_state *states);
-float *tv_encode_chunk(const tinyasr_models *m, const float *feats, int win_t, int lang,
-                       float *embed_cache, tv_stack_state *states, int *processed,
-                       tv_arena *arena, int *out_te);
+float *tv_encode_chunk(const tinyasr_models *m, const float *feats, int win_t, int lang, float *embed_cache,
+                       tv_stack_state *states, int *processed, tv_arena *arena, int *out_te);
 /* Zero-copy speculative lookahead: reads committed ring caches WITHOUT mutating state! */
 float *tv_encode_chunk_speculative(const tinyasr_models *m, const float *feats, int win_t, int lang,
-                                   const float *embed_cache, const tv_stack_state *states,
-                                   int processed, tv_arena *arena, int *out_te);
+                                   const float *embed_cache, const tv_stack_state *states, int processed,
+                                   tv_arena *arena, int *out_te);
 
 /* EOU head */
 float tv_head_prob(const tinyasr_models *m, const float *enc, int te, const tv_token *toks, int n_toks);
@@ -457,15 +453,14 @@ float tv_head_prob(const tinyasr_models *m, const float *enc, int te, const tv_t
 void tv_dec_init(const tinyasr_models *m, tv_decoding *d, int lang);
 void tv_dec_copy(const tinyasr_models *m, const tv_decoding *src, tv_decoding *dst);
 void tv_dec_free(tv_decoding *d);
-tv_token *tv_decode_greedy(const tinyasr_models *m, const float *enc, int te, int lang,
-                           tv_decoding *dec, uint32_t frame0, int *out_n);
-tv_token *tv_decode_beam(const tinyasr_models *m, const float *enc, int te, int lang,
-                         int beam, uint32_t frame0, int *out_n);
+tv_token *tv_decode_greedy(const tinyasr_models *m, const float *enc, int te, int lang, tv_decoding *dec,
+                           uint32_t frame0, int *out_n);
+tv_token *tv_decode_beam(const tinyasr_models *m, const float *enc, int te, int lang, int beam, uint32_t frame0,
+                         int *out_n);
 
 /* Text & JSON formatting */
-tv_word *tv_tokens_to_words(const tinyasr_models *m, const tv_token *toks, int n_toks,
-                            int lang, float t0, int capitalize_first, int force_end_stop,
-                            int *out_n);
+tv_word *tv_tokens_to_words(const tinyasr_models *m, const tv_token *toks, int n_toks, int lang, float t0,
+                            int capitalize_first, int force_end_stop, int *out_n);
 void tv_words_free(tv_word *ws, int n);
 char *tv_words_to_json_array(const tv_word *ws, int n);
 void tv_json_append_escaped(char **buf, size_t *len, size_t *cap, const char *s);

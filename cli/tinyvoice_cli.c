@@ -45,17 +45,17 @@ static void print_words_text(const char *json, int add_space_prefix) {
 
 static void usage(const char *prog) {
     fprintf(stderr,
-        "tinyvoice - ultra-fast lightweight Telegram TinyASR C11 engine\n"
-        "backend: %s | api v%u\n\n"
-        "Usage: %s --model <path.tzf> --lang <code> --audio <path.wav> [options]\n"
-        "  --stream          Use real-time chunk streaming mode\n"
-        "  --instant <ms>    Enable DFlash2-style speculative live typing hop (e.g. 80)\n"
-        "  --no-vad-skip     Disable silence-chunk skipping\n"
-        "  --beam <N>        Beam width for full-context pass (default: 4, 1=greedy)\n"
-        "  --threads <N>     Worker threads (default: 1; use big-core count on phone)\n"
-        "  --json            Print raw JSON events/words with timestamps\n"
-        "  --bench           Report load time, inference ms, RTFx, and peak RSS\n",
-        tinyvoice_backend_name(), tinyasr_version(), prog);
+            "tinyvoice - ultra-fast lightweight Telegram TinyASR C11 engine\n"
+            "backend: %s | api v%u\n\n"
+            "Usage: %s --model <path.tzf> --lang <code> --audio <path.wav> [options]\n"
+            "  --stream          Use real-time chunk streaming mode\n"
+            "  --instant <ms>    Enable DFlash2-style speculative live typing hop (e.g. 80)\n"
+            "  --no-vad-skip     Disable silence-chunk skipping\n"
+            "  --beam <N>        Beam width for full-context pass (default: 4, 1=greedy)\n"
+            "  --threads <N>     Worker threads (default: 1; use big-core count on phone)\n"
+            "  --json            Print raw JSON events/words with timestamps\n"
+            "  --bench           Report load time, inference ms, RTFx, and peak RSS\n",
+            tinyvoice_backend_name(), tinyasr_version(), prog);
 }
 
 int main(int argc, char **argv) {
@@ -71,12 +71,20 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--beam") == 0 && i + 1 < argc) beam = atoi(argv[++i]);
         else if (strcmp(argv[i], "--threads") == 0 && i + 1 < argc) threads = atoi(argv[++i]);
         else if (strcmp(argv[i], "--stream") == 0) stream = 1;
-        else if (strcmp(argv[i], "--instant") == 0 && i + 1 < argc) { stream = 1; instant_ms = atoi(argv[++i]); }
-        else if (strcmp(argv[i], "--no-vad-skip") == 0) vad_skip = 0;
+        else if (strcmp(argv[i], "--instant") == 0 && i + 1 < argc) {
+            stream = 1;
+            instant_ms = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--no-vad-skip") == 0) vad_skip = 0;
         else if (strcmp(argv[i], "--json") == 0) json_out = 1;
         else if (strcmp(argv[i], "--bench") == 0) bench = 1;
-        else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) { usage(argv[0]); return 0; }
-        else { fprintf(stderr, "unknown arg: %s\n", argv[i]); usage(argv[0]); return 1; }
+        else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+            usage(argv[0]);
+            return 0;
+        } else {
+            fprintf(stderr, "unknown arg: %s\n", argv[i]);
+            usage(argv[0]);
+            return 1;
+        }
     }
     if (!model_path || !audio_path) {
         usage(argv[0]);
@@ -104,7 +112,12 @@ int main(int argc, char **argv) {
     int n_hops = 0;
     if (stream) {
         tinyasr_session *s = tinyasr_session_new(m, lang, now_sec, (uint32_t)beam, 0, err, sizeof(err));
-        if (!s) { fprintf(stderr, "error: %s\n", err); free(pcm); tinyasr_free(m); return 1; }
+        if (!s) {
+            fprintf(stderr, "error: %s\n", err);
+            free(pcm);
+            tinyasr_free(m);
+            return 1;
+        }
         if (instant_ms > 0) tinyvoice_session_set_instant(s, (uint32_t)instant_ms);
         tinyvoice_session_set_vad_skip(s, vad_skip);
         const size_t step = instant_ms > 0 ? (size_t)(instant_ms * 16) : 1600;
@@ -115,19 +128,25 @@ int main(int argc, char **argv) {
             double hdt = (now_sec() - th0) * 1000.0;
             if (n_hops < 4096) hop_ms[n_hops++] = hdt;
             if (ev && strcmp(ev, "[]") != 0) {
-                if (ttfw_ms < 0.0 && strstr(ev, "\"text\":\"")) {
-                    ttfw_ms = ((double)(off + cnt) / 16.0) + hdt;
-                }
+                if (ttfw_ms < 0.0 && strstr(ev, "\"text\":\"")) { ttfw_ms = ((double)(off + cnt) / 16.0) + hdt; }
                 if (json_out) printf("%s\n", ev);
             }
         }
         const char *fin = tinyasr_session_finish(s);
         if (json_out) printf("%s\n", fin ? fin : "[]");
-        else { print_words_text(fin, 0); putchar('\n'); }
+        else {
+            print_words_text(fin, 0);
+            putchar('\n');
+        }
         tinyasr_session_free(s);
     } else {
         tinyasr_file *f = tinyasr_file_new(m, lang, (uint32_t)beam, err, sizeof(err));
-        if (!f) { fprintf(stderr, "error: %s\n", err); free(pcm); tinyasr_free(m); return 1; }
+        if (!f) {
+            fprintf(stderr, "error: %s\n", err);
+            free(pcm);
+            tinyasr_free(m);
+            return 1;
+        }
         tinyasr_file_push(f, pcm, n_samples);
         tinyasr_file_finish(f);
         int piece_idx = 0;
@@ -148,38 +167,39 @@ int main(int argc, char **argv) {
         if (n_hops > 0) {
             for (int i = 0; i < n_hops; i++)
                 for (int j = i + 1; j < n_hops; j++)
-                    if (hop_ms[j] < hop_ms[i]) { double t = hop_ms[i]; hop_ms[i] = hop_ms[j]; hop_ms[j] = t; }
+                    if (hop_ms[j] < hop_ms[i]) {
+                        double t = hop_ms[i];
+                        hop_ms[i] = hop_ms[j];
+                        hop_ms[j] = t;
+                    }
             p50 = hop_ms[n_hops / 2];
             p95 = hop_ms[(n_hops * 95) / 100];
         }
         fprintf(stderr,
-            "[tinyvoice] backend=%s threads=%d beam=%d mode=%s instant=%dms chunk=%ums\n"
-            "[tinyvoice] audio=%.2fs load=%.1fms infer=%.1fms RTFx=%.1fx peak_rss=%.1fMB",
-            tinyvoice_backend_name(), threads, beam, stream ? "stream" : "full", instant_ms,
-            tinyasr_chunk_ms(m), audio_sec, load_ms, infer_sec * 1000.0,
-            rtfx, (double)peak_rss_kb() / 1024.0);
-        if (stream) {
-            fprintf(stderr, " ttfw=%.1fms hop_p50=%.2fms hop_p95=%.2fms", ttfw_ms, p50, p95);
-        }
+                "[tinyvoice] backend=%s threads=%d beam=%d mode=%s instant=%dms chunk=%ums\n"
+                "[tinyvoice] audio=%.2fs load=%.1fms infer=%.1fms RTFx=%.1fx peak_rss=%.1fMB",
+                tinyvoice_backend_name(), threads, beam, stream ? "stream" : "full", instant_ms, tinyasr_chunk_ms(m),
+                audio_sec, load_ms, infer_sec * 1000.0, rtfx, (double)peak_rss_kb() / 1024.0);
+        if (stream) { fprintf(stderr, " ttfw=%.1fms hop_p50=%.2fms hop_p95=%.2fms", ttfw_ms, p50, p95); }
         fputc('\n', stderr);
     }
 
 #ifdef TV_PROFILE
-extern double g_prof_emb_conv, g_prof_cnext, g_prof_emb_out, g_prof_stacks, g_prof_cnt;
-extern double g_prof_ff, g_prof_attn, g_prof_nonlin, g_prof_sa, g_prof_cm;
+    extern double g_prof_emb_conv, g_prof_cnext, g_prof_emb_out, g_prof_stacks, g_prof_cnt;
+    extern double g_prof_ff, g_prof_attn, g_prof_nonlin, g_prof_sa, g_prof_cm;
 #endif
     free(pcm);
     tinyasr_free(m);
 #ifdef TV_PROFILE
     if (g_prof_cnt > 0) {
         fprintf(stderr,
-            "[PROF per-hop avg over %.0f spec hops]\n"
-            "  emb_conv=%.2fms cnext=%.2fms emb_out=%.2fms stacks=%.2fms TOTAL=%.2fms\n"
-            "  stacks: ff=%.2fms attn=%.2fms nonlin=%.2fms sa=%.2fms cm=%.2fms\n",
-            g_prof_cnt,
-            g_prof_emb_conv/g_prof_cnt, g_prof_cnext/g_prof_cnt, g_prof_emb_out/g_prof_cnt, g_prof_stacks/g_prof_cnt,
-            (g_prof_emb_conv+g_prof_cnext+g_prof_emb_out+g_prof_stacks)/g_prof_cnt,
-            g_prof_ff/g_prof_cnt, g_prof_attn/g_prof_cnt, g_prof_nonlin/g_prof_cnt, g_prof_sa/g_prof_cnt, g_prof_cm/g_prof_cnt);
+                "[PROF per-hop avg over %.0f spec hops]\n"
+                "  emb_conv=%.2fms cnext=%.2fms emb_out=%.2fms stacks=%.2fms TOTAL=%.2fms\n"
+                "  stacks: ff=%.2fms attn=%.2fms nonlin=%.2fms sa=%.2fms cm=%.2fms\n",
+                g_prof_cnt, g_prof_emb_conv / g_prof_cnt, g_prof_cnext / g_prof_cnt, g_prof_emb_out / g_prof_cnt,
+                g_prof_stacks / g_prof_cnt,
+                (g_prof_emb_conv + g_prof_cnext + g_prof_emb_out + g_prof_stacks) / g_prof_cnt, g_prof_ff / g_prof_cnt,
+                g_prof_attn / g_prof_cnt, g_prof_nonlin / g_prof_cnt, g_prof_sa / g_prof_cnt, g_prof_cm / g_prof_cnt);
     }
 #endif
     return 0;

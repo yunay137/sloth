@@ -1,7 +1,16 @@
 #include "tv_internal.h"
-#include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
+
+/* Always-on checks: assert() disappears under NDEBUG and would silently skip tests. */
+#define CHECK(cond) \
+    do { \
+        if (!(cond)) { \
+            fprintf(stderr, "CHECK failed: %s (%s:%d)\n", #cond, __FILE__, __LINE__); \
+            exit(1); \
+        } \
+    } while (0)
 
 static double now_sec(void) {
     struct timespec ts;
@@ -9,94 +18,183 @@ static double now_sec(void) {
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
 }
 
-static void test_i4g64_accuracy(void) {
-    const int M = 13, N = 128, K = 256; /* K=256 => 4 groups of 64 */
-    tv_linear l;
-    memset(&l, 0, sizeof(l));
-    l.kind = TV_W_I4;
-    l.rows = N; l.cols = K; l.k_pad = K; l.group = 64; l.n_groups = K / 64;
-    l.q = (uint8_t *)tv_malloc((size_t)N * (K / 2));
-    l.s = (float *)tv_malloc((size_t)N * l.n_groups * sizeof(float));
-    l.bias = (float *)tv_malloc((size_t)N * sizeof(float));
+/* Match the engine's group-64 INT8 activation quantizer (even/odd packed). */
+static void quant_act_ref_group64(const float *x, int cols, int k_pad, int8_t *xq, float *xs) {
+    int n_groups = k_pad / 64;
+    for (int g = 0; g < n_groups; g++) {
+        int off = g * 64;
+        int end = off + 64 <= cols ? off + 64 : cols;
+        float mx = 0.0f;
+        for (int j = off; j < end; j++) {
+            float a = fabsf(x[j]);
+            if (a > mx) mx = a;
+        }
+        float sc = mx > 1e-12f ? mx * (1.0f / 127.0f) : 0.0f;
+        float inv = mx > 1e-12f ? 127.0f / mx : 0.0f;
+        xs[g] = sc;
+        for (int j = off; j < end; j++) {
+            int v = (int)lrintf(x[j] * inv);
+            if (v > 127) v = 127;
+            if (v < -127) v = -127;
+            int local = j - off;
+            int dst = (local & 1) ? (32 + (local >> 1)) : (local >> 1);
+            xq[off + dst] = (int8_t)v;
+        }
+        for (int j = end; j < off + 64; j++) {
+            int local = j - off;
+            int dst = (local & 1) ? (32 + (local >> 1)) : (local >> 1);
+            xq[off + dst] = 0;
+        }
+    }
+}
 
-    float *w_ref = (float *)tv_malloc((size_t)N * K * sizeof(float));
-    uint32_t seed = 12345;
+static void dequant_act_group64(const int8_t *xq, const float *xs, int k_pad, float *out) {
+    int n_groups = k_pad / 64;
+    for (int g = 0; g < n_groups; g++) {
+        for (int j = 0; j < 64; j++) {
+            int src = (j & 1) ? (32 + (j >> 1)) : (j >> 1);
+            out[g * 64 + j] = (float)xq[g * 64 + src] * xs[g];
+        }
+    }
+}
+
+static void fill_i4_linear(tv_linear *l, float *w_ref, int N, int K, uint32_t *seed) {
+    memset(l, 0, sizeof(*l));
+    l->kind = TV_W_I4;
+    l->rows = N;
+    l->cols = K;
+    l->k_pad = K;
+    l->group = 64;
+    l->n_groups = K / 64;
+    l->q = (uint8_t *)tv_malloc((size_t)N * (K / 2));
+    l->s = (float *)tv_malloc((size_t)N * l->n_groups * sizeof(float));
+    l->bias = (float *)tv_malloc((size_t)N * sizeof(float));
+    CHECK(l->q && l->s && l->bias);
     for (int r = 0; r < N; r++) {
-        seed = seed * 1664525u + 1013904223u;
-        l.bias[r] = ((float)((int)(seed & 255) - 128)) / 256.0f;
-        for (int g = 0; g < l.n_groups; g++) {
-            seed = seed * 1664525u + 1013904223u;
-            float sc = 0.01f + ((float)(seed & 1023) / 1024.0f) * 0.05f;
-            l.s[r * l.n_groups + g] = sc;
+        *seed = *seed * 1664525u + 1013904223u;
+        l->bias[r] = ((float)((int)(*seed & 255) - 128)) / 256.0f;
+        for (int g = 0; g < l->n_groups; g++) {
+            *seed = *seed * 1664525u + 1013904223u;
+            float sc = 0.01f + ((float)(*seed & 1023) / 1024.0f) * 0.05f;
+            l->s[r * l->n_groups + g] = sc;
             for (int j = 0; j < 64; j += 2) {
-                seed = seed * 1664525u + 1013904223u;
-                int c0 = (int)(seed % 15) - 7;
-                seed = seed * 1664525u + 1013904223u;
-                int c1 = (int)(seed % 15) - 7;
-                l.q[r * (K / 2) + (g * 64 + j) / 2] = (uint8_t)(((c0 + 8) & 0x0f) | (((c1 + 8) & 0x0f) << 4));
+                *seed = *seed * 1664525u + 1013904223u;
+                int c0 = (int)(*seed % 15) - 7;
+                *seed = *seed * 1664525u + 1013904223u;
+                int c1 = (int)(*seed % 15) - 7;
+                l->q[r * (K / 2) + (g * 64 + j) / 2] = (uint8_t)(((c0 + 8) & 0x0f) | (((c1 + 8) & 0x0f) << 4));
                 w_ref[r * K + g * 64 + j] = (float)c0 * sc;
                 w_ref[r * K + g * 64 + j + 1] = (float)c1 * sc;
             }
         }
     }
+}
+
+static void check_matmul_against_refs(const tv_linear *l, const float *w_ref, const float *x, const float *y, int M,
+                                      int N, int K, float *max_kernel_abs, float *max_quant_rel,
+                                      float *max_quant_bound_ratio) {
+    int8_t *xq = (int8_t *)tv_malloc((size_t)K);
+    float *xs = (float *)tv_malloc((size_t)l->n_groups * sizeof(float));
+    float *x_deq = (float *)tv_malloc((size_t)K * sizeof(float));
+    CHECK(xq && xs && x_deq);
+
+    for (int i = 0; i < M; i++) {
+        quant_act_ref_group64(x + (size_t)i * K, K, K, xq, xs);
+        dequant_act_group64(xq, xs, K, x_deq);
+        for (int r = 0; r < N; r++) {
+            float ref_f32 = l->bias[r];
+            float ref_q = l->bias[r];
+            float bound = 0.0f;
+            for (int k = 0; k < K; k++) {
+                float w = w_ref[r * K + k];
+                ref_f32 += w * x[i * K + k];
+                ref_q += w * x_deq[k];
+                /* INT8 rounding is at most half a quantization step. */
+                bound += fabsf(w) * (0.5f * xs[k / 64] + 1e-6f);
+            }
+            float kernel_abs = fabsf(y[i * N + r] - ref_q);
+            float quant_abs = fabsf(y[i * N + r] - ref_f32);
+            float quant_rel = quant_abs / (fabsf(ref_f32) + 1.0f);
+            float ratio = bound > 0.0f ? quant_abs / bound : 0.0f;
+            if (kernel_abs > *max_kernel_abs) *max_kernel_abs = kernel_abs;
+            if (quant_rel > *max_quant_rel) *max_quant_rel = quant_rel;
+            if (ratio > *max_quant_bound_ratio) *max_quant_bound_ratio = ratio;
+            /* Kernel arithmetic must match the INT8-activation reference. */
+            CHECK(kernel_abs < 1e-4f);
+            /* Quantization error must stay inside the analytic INT8 bound. */
+            CHECK(quant_abs <= bound + 1e-4f);
+        }
+    }
+    free(xq);
+    free(xs);
+    free(x_deq);
+}
+
+static void test_i4g64_accuracy(void) {
+    const int M = 13, N = 128, K = 256; /* K=256 => 4 groups of 64 */
+    tv_linear l;
+    float *w_ref = (float *)tv_malloc((size_t)N * K * sizeof(float));
+    CHECK(w_ref);
+    uint32_t seed = 12345;
+    fill_i4_linear(&l, w_ref, N, K, &seed);
 
     float *x = (float *)tv_malloc((size_t)M * K * sizeof(float));
+    CHECK(x);
     for (int i = 0; i < M * K; i++) {
         seed = seed * 1664525u + 1013904223u;
         x[i] = ((float)((int)(seed % 2001) - 1000)) / 500.0f;
     }
 
     float *y = (float *)tv_malloc((size_t)M * N * sizeof(float));
+    CHECK(y);
     tv_linear_apply_single_thread(&l, x, M, y);
 
-    float max_rel = 0.0f;
-    for (int i = 0; i < M; i++) {
-        for (int r = 0; r < N; r++) {
-            float ref = l.bias[r];
-            for (int k = 0; k < K; k++) ref += w_ref[r * K + k] * x[i * K + k];
-            float err = fabsf(y[i * N + r] - ref);
-            float rel = err / (fabsf(ref) + 1.0f);
-            if (rel > max_rel) max_rel = rel;
-        }
-    }
-    printf("[PASS] i4g64 matmul (%s): max_rel_err=%.5f\n", tinyvoice_backend_name(), max_rel);
-    assert(max_rel < 0.03f);
+    float max_kernel_abs = 0.0f, max_quant_rel = 0.0f, max_bound_ratio = 0.0f;
+    check_matmul_against_refs(&l, w_ref, x, y, M, N, K, &max_kernel_abs, &max_quant_rel, &max_bound_ratio);
+    printf("[PASS] i4g64 matmul (%s): kernel_abs=%.3e quant_rel=%.5f bound_ratio=%.3f\n", tinyvoice_backend_name(),
+           max_kernel_abs, max_quant_rel, max_bound_ratio);
 
-    /* Also test M=1, M=2, M=3, M=4, M=7 exactness */
+    /* Also test M=1, M=2, M=3, M=4, M=7 */
     int test_ms[] = {1, 2, 3, 4, 7};
-    for (size_t mi = 0; mi < sizeof(test_ms)/sizeof(test_ms[0]); mi++) {
+    for (size_t mi = 0; mi < sizeof(test_ms) / sizeof(test_ms[0]); mi++) {
         int tm = test_ms[mi];
         tv_linear_apply_single_thread(&l, x, tm, y);
-        float mr = 0.0f;
-        for (int i = 0; i < tm; i++) {
-            for (int r = 0; r < N; r++) {
-                float ref = l.bias[r];
-                for (int k = 0; k < K; k++) ref += w_ref[r * K + k] * x[i * K + k];
-                float rel = fabsf(y[i * N + r] - ref) / (fabsf(ref) + 1.0f);
-                if (rel > mr) mr = rel;
-            }
-        }
-        assert(mr < 0.03f);
+        float kabs = 0.0f, qrel = 0.0f, br = 0.0f;
+        check_matmul_against_refs(&l, w_ref, x, y, tm, N, K, &kabs, &qrel, &br);
+        CHECK(kabs < 1e-4f);
     }
     printf("[PASS] i4g64 edge shapes (M=1,2,3,4,7)\n");
 
-    free(w_ref); free(x); free(y); tv_linear_free(&l);
+    free(w_ref);
+    free(x);
+    free(y);
+    tv_linear_free(&l);
 
     /* Microbenchmarks across realistic Zipformer streaming & decoder shapes */
     tv_pool *pool = tv_pool_create(1);
-    struct { int m, k, n, iters; const char *name; } shapes[] = {
-        { 1,  512,  500, 1000, "joiner M=1 (1x512x500)" },
-        { 8,  512, 1536,  400, "chunk  M=8 (8x512x1536)" },
-        { 16, 512, 1536,  300, "chunk  M=16 (16x512x1536)" },
-        { 64, 512, 1536,  200, "full   M=64 (64x512x1536)" },
+    CHECK(pool);
+    struct {
+        int m, k, n, iters;
+        const char *name;
+    } shapes[] = {
+        {1, 512, 500, 1000, "joiner M=1 (1x512x500)"},
+        {8, 512, 1536, 400, "chunk  M=8 (8x512x1536)"},
+        {16, 512, 1536, 300, "chunk  M=16 (16x512x1536)"},
+        {64, 512, 1536, 200, "full   M=64 (64x512x1536)"},
     };
-    for (size_t si = 0; si < sizeof(shapes)/sizeof(shapes[0]); si++) {
+    for (size_t si = 0; si < sizeof(shapes) / sizeof(shapes[0]); si++) {
         int BM = shapes[si].m, BK = shapes[si].k, BN = shapes[si].n, iters = shapes[si].iters;
-        l.kind = TV_W_I4; l.rows = BN; l.cols = BK; l.k_pad = BK; l.group = 64; l.n_groups = BK / 64;
+        l.kind = TV_W_I4;
+        l.rows = BN;
+        l.cols = BK;
+        l.k_pad = BK;
+        l.group = 64;
+        l.n_groups = BK / 64;
         l.q = (uint8_t *)tv_calloc((size_t)BN * (BK / 2), 1);
         l.s = (float *)tv_calloc((size_t)BN * l.n_groups, sizeof(float));
         x = (float *)tv_calloc((size_t)BM * BK, sizeof(float));
         y = (float *)tv_calloc((size_t)BM * BN, sizeof(float));
+        CHECK(l.q && l.s && x && y);
         for (int i = 0; i < BN * (BK / 2); i++) l.q[i] = (uint8_t)(i * 37 + 0x55);
         for (int i = 0; i < BN * l.n_groups; i++) l.s[i] = 0.02f;
         for (int i = 0; i < BM * BK; i++) x[i] = ((float)((i % 19) - 9)) * 0.1f;
@@ -106,7 +204,9 @@ static void test_i4g64_accuracy(void) {
         double dt = now_sec() - t0;
         double gops = (2.0 * BM * BN * BK * iters) / (dt * 1e9);
         printf("[BENCH] i4g64 %-26s: %.3f ms/call (%.1f GOP/s)\n", shapes[si].name, (dt * 1000.0) / iters, gops);
-        free(x); free(y); tv_linear_free(&l);
+        free(x);
+        free(y);
+        tv_linear_free(&l);
     }
     tv_pool_destroy(pool);
 }
@@ -118,6 +218,7 @@ static void test_extra_kernels(void) {
     float *v = (float *)tv_malloc((size_t)TK * VD * sizeof(float));
     float *out = (float *)tv_malloc((size_t)T * VD * sizeof(float));
     float *ref = (float *)tv_calloc((size_t)T * VD, sizeof(float));
+    CHECK(w && v && out && ref);
     for (int i = 0; i < T * TK; i++) w[i] = (float)(i % 17) * 0.01f;
     for (int i = 0; i < TK * VD; i++) v[i] = ((float)((i % 23) - 11)) * 0.05f;
     tv_gemm_attn_wv(w, T, TK, v, VD, VD, 0, out);
@@ -131,14 +232,18 @@ static void test_extra_kernels(void) {
         float e = fabsf(out[i] - ref[i]);
         if (e > max_err) max_err = e;
     }
-    assert(max_err < 1e-4f);
+    CHECK(max_err < 1e-4f);
     double t0 = now_sec();
     for (int it = 0; it < 2000; it++) tv_gemm_attn_wv(w, T, TK, v, VD, VD, 0, out);
     double dt_wv = (now_sec() - t0) * 1000.0 / 2000.0;
     printf("[PASS/BENCH] tv_gemm_attn_wv (16x80x64)   : %.4f ms/call (err=%.2e)\n", dt_wv, max_err);
-    free(w); free(v); free(out); free(ref);
+    free(w);
+    free(v);
+    free(out);
+    free(ref);
 
     float *act = (float *)tv_malloc((size_t)N_ACT * sizeof(float));
+    CHECK(act);
     for (int i = 0; i < N_ACT; i++) act[i] = ((float)(i % 201) - 100.0f) * 0.05f;
     t0 = now_sec();
     for (int it = 0; it < 200; it++) {
@@ -153,9 +258,12 @@ static void test_extra_kernels(void) {
     tv_softmax_inplace(sm, 128);
     float sm_sum = 0.0f;
     for (int i = 0; i < 128; i++) sm_sum += sm[i];
-    assert(fabsf(sm_sum - 1.0f) < 1e-4f);
+    CHECK(fabsf(sm_sum - 1.0f) < 1e-4f);
     t0 = now_sec();
-    for (int it = 0; it < 20000; it++) { sm[0] = 0.2f; tv_softmax_inplace(sm, 128); }
+    for (int it = 0; it < 20000; it++) {
+        sm[0] = 0.2f;
+        tv_softmax_inplace(sm, 128);
+    }
     double dt_sm = (now_sec() - t0) * 1000.0 / 20000.0;
     printf("[PASS/BENCH] tv_softmax_inplace (128)     : %.5f ms/call (sum=%.5f)\n", dt_sm, sm_sum);
 
@@ -169,7 +277,7 @@ static void test_extra_kernels(void) {
         float e = fabsf(th[i] - r);
         if (e > th_err) th_err = e;
     }
-    assert(th_err < 1e-4f);
+    CHECK(th_err < 1e-4f);
     float zbuf[128], gout[64];
     for (int i = 0; i < 128; i++) zbuf[i] = ((float)(i % 29) - 14.0f) * 0.25f;
     tv_sigmoid_mul_inplace(zbuf, 64, gout);
@@ -179,7 +287,7 @@ static void test_extra_kernels(void) {
         float e = fabsf(gout[i] - r);
         if (e > sg_err) sg_err = e;
     }
-    assert(sg_err < 1e-4f);
+    CHECK(sg_err < 1e-4f);
     printf("[PASS] tv_tanh_inplace (err=%.2e) & tv_sigmoid_mul_inplace (err=%.2e)\n", th_err, sg_err);
     free(act);
 }
@@ -190,10 +298,11 @@ static void test_fbank_and_vad(void) {
     float pcm[16000];
     for (int i = 0; i < 16000; i++) pcm[i] = 0.2f * sinf(2.0f * 3.14159265f * 440.0f * (float)i / 16000.0f);
     size_t nf = tv_fbank_num_frames(16000);
-    assert(nf == 100);
+    CHECK(nf == 100);
     float *feats = (float *)tv_malloc(nf * TV_FBANK_BINS * sizeof(float));
+    CHECK(feats);
     tv_fbank_frames(&fb, pcm, 16000, 0, 0, nf, feats, NULL);
-    for (size_t i = 0; i < nf * TV_FBANK_BINS; i++) assert(isfinite(feats[i]));
+    for (size_t i = 0; i < nf * TV_FBANK_BINS; i++) CHECK(isfinite(feats[i]));
     printf("[PASS] fbank 100 frames finite (sample[0]=%.2f, peak=%.2f)\n", feats[0], feats[50 * 80 + 18]);
 
     tv_vad vad;
@@ -202,21 +311,21 @@ static void test_fbank_and_vad(void) {
     float p_sil = tv_vad_process(&vad, sil, 1600);
     float p_tone = tv_vad_process(&vad, pcm, 1600);
     printf("[PASS] vad p_sil=%.3f p_tone=%.3f\n", p_sil, p_tone);
-    assert(p_sil < p_tone);
+    CHECK(p_sil < p_tone);
 
     free(feats);
     tv_fbank_free(&fb);
 }
 
 static void test_api_null_safety(void) {
-    assert(tinyasr_version() == 10u);
-    assert(tinyasr_chunk_ms(NULL) == 0u);
-    assert(tinyasr_lang_count(NULL) == 0u);
-    assert(tinyasr_lang(NULL, 0) == NULL);
-    assert(tinyasr_file_progress(NULL) == -1.0f);
+    CHECK(tinyasr_version() == 10u);
+    CHECK(tinyasr_chunk_ms(NULL) == 0u);
+    CHECK(tinyasr_lang_count(NULL) == 0u);
+    CHECK(tinyasr_lang(NULL, 0) == NULL);
+    CHECK(tinyasr_file_progress(NULL) == -1.0f);
     char err[128] = {0};
-    assert(tinyasr_load_file("/nonexistent.tzf", NULL, err, sizeof(err)) == NULL);
-    assert(strlen(err) > 0);
+    CHECK(tinyasr_load_file("/nonexistent.tzf", NULL, err, sizeof(err)) == NULL);
+    CHECK(strlen(err) > 0);
     printf("[PASS] API null-safety & error handling\n");
 }
 
@@ -231,7 +340,7 @@ static void tzf_buf_grow(tzf_buf *b, size_t add) {
     size_t cap = b->cap ? b->cap : 256;
     while (cap < b->n + add) cap *= 2;
     uint8_t *p = (uint8_t *)realloc(b->p, cap);
-    assert(p);
+    CHECK(p);
     b->p = p;
     b->cap = cap;
 }
@@ -254,7 +363,7 @@ static void tzf_u32(tzf_buf *b, uint32_t v) {
 static void tzf_i32(tzf_buf *b, int32_t v) { tzf_u32(b, (uint32_t)v); }
 static void tzf_str(tzf_buf *b, const char *s) {
     size_t n = strlen(s);
-    assert(n <= 65535);
+    CHECK(n <= 65535);
     tzf_u16(b, (uint16_t)n);
     tzf_put(b, s, n);
 }
@@ -299,7 +408,7 @@ static void expect_reject(const tzf_buf *b, const char *label) {
         fprintf(stderr, "expected reject for %s\n", label);
         abort();
     }
-    assert(err[0] != '\0');
+    CHECK(err[0] != '\0');
     printf("[PASS] reject %s (%s)\n", label, err);
 }
 
@@ -407,32 +516,32 @@ static void test_wav_loader(void) {
     const char *bad4_path = "/tmp/tinyvoice_bps4.wav";
     const char *bad24_path = "/tmp/tinyvoice_bps24.wav";
     int16_t samples[8] = { 0, 1000, -1000, 2000, -2000, 0, 123, -123 };
-    assert(write_wav(ok_path, 1, 1, 16000, 16, samples, sizeof(samples)));
-    assert(write_wav(bad0_path, 1, 1, 16000, 0, samples, sizeof(samples)));
-    assert(write_wav(bad4_path, 1, 1, 16000, 4, samples, sizeof(samples)));
-    assert(write_wav(bad24_path, 1, 1, 16000, 24, samples, 6));
+    CHECK(write_wav(ok_path, 1, 1, 16000, 16, samples, sizeof(samples)));
+    CHECK(write_wav(bad0_path, 1, 1, 16000, 0, samples, sizeof(samples)));
+    CHECK(write_wav(bad4_path, 1, 1, 16000, 4, samples, sizeof(samples)));
+    CHECK(write_wav(bad24_path, 1, 1, 16000, 24, samples, 6));
 
     size_t n = 0;
     float *pcm = tv_load_wav_16k(ok_path, &n);
-    assert(pcm && n == 8);
-    assert(pcm[1] > 0.0f && pcm[2] < 0.0f);
+    CHECK(pcm && n == 8);
+    CHECK(pcm[1] > 0.0f && pcm[2] < 0.0f);
     free(pcm);
 
-    assert(tv_load_wav_16k(bad0_path, &n) == NULL);
-    assert(tv_load_wav_16k(bad4_path, &n) == NULL);
-    assert(tv_load_wav_16k(bad24_path, &n) == NULL);
+    CHECK(tv_load_wav_16k(bad0_path, &n) == NULL);
+    CHECK(tv_load_wav_16k(bad4_path, &n) == NULL);
+    CHECK(tv_load_wav_16k(bad24_path, &n) == NULL);
     printf("[PASS] WAV loader accepts PCM16 and rejects bps=0/4/24\n");
 }
 
 static void test_realloc_helper(void) {
     int *p = (int *)tv_malloc(4 * sizeof(int));
-    assert(p);
+    CHECK(p);
     p[0] = 42;
-    assert(tv_realloc((void **)&p, 8 * sizeof(int)));
-    assert(p[0] == 42);
+    CHECK(tv_realloc((void **)&p, 8 * sizeof(int)));
+    CHECK(p[0] == 42);
     int *saved = p;
-    assert(!tv_realloc(NULL, 16));
-    assert(p == saved);
+    CHECK(!tv_realloc(NULL, 16));
+    CHECK(p == saved);
     free(p);
     printf("[PASS] tv_realloc keeps the original pointer on misuse/failure paths\n");
 }

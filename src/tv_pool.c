@@ -1,11 +1,11 @@
 #if defined(__ANDROID__) && !defined(_GNU_SOURCE)
-  #define _GNU_SOURCE
+#define _GNU_SOURCE
 #endif
 #include "tv_internal.h"
 #include <pthread.h>
 #if defined(__ANDROID__)
-  #include <sched.h>
-  #include <unistd.h>
+#include <sched.h>
+#include <unistd.h>
 #endif
 
 static inline void cpu_relax(void) {
@@ -42,10 +42,13 @@ struct tv_pool {
 };
 
 #if defined(__ANDROID__)
-  #define TV_POOL_SPIN_ITERS 4000
+#define TV_POOL_SPIN_ITERS 4000
 
 static int tv_android_prime_cpus(int *out_cpus, int max_n) {
-    struct { int cpu; long freq; } list[64];
+    struct {
+        int cpu;
+        long freq;
+    } list[64];
     int n_cpus = 0;
     long online = sysconf(_SC_NPROCESSORS_CONF);
     if (online <= 0) online = 8;
@@ -67,9 +70,12 @@ static int tv_android_prime_cpus(int *out_cpus, int max_n) {
     for (int i = 0; i < n_cpus; i++) {
         for (int j = i + 1; j < n_cpus; j++) {
             if (list[j].freq > list[i].freq) {
-                int tc = list[i].cpu; long tf = list[i].freq;
-                list[i].cpu = list[j].cpu; list[i].freq = list[j].freq;
-                list[j].cpu = tc; list[j].freq = tf;
+                int tc = list[i].cpu;
+                long tf = list[i].freq;
+                list[i].cpu = list[j].cpu;
+                list[i].freq = list[j].freq;
+                list[j].cpu = tc;
+                list[j].freq = tf;
             }
         }
     }
@@ -86,9 +92,9 @@ static void tv_android_pin_cpu(int cpu_id) {
     (void)sched_setaffinity(0, sizeof(set), &set);
 }
 #elif defined(__aarch64__) || defined(_M_ARM64)
-  #define TV_POOL_SPIN_ITERS 12000
+#define TV_POOL_SPIN_ITERS 12000
 #else
-  #define TV_POOL_SPIN_ITERS 40000
+#define TV_POOL_SPIN_ITERS 40000
 #endif
 
 static void *worker_main(void *arg) {
@@ -122,9 +128,7 @@ static void *worker_main(void *arg) {
             __atomic_sub_fetch(&p->sleeping, 1, __ATOMIC_RELEASE);
             pthread_mutex_unlock(&p->mu);
         }
-        if (__atomic_load_n(&p->shutdown, __ATOMIC_ACQUIRE)) {
-            break;
-        }
+        if (__atomic_load_n(&p->shutdown, __ATOMIC_ACQUIRE)) { break; }
         my_gen = __atomic_load_n(&p->gen, __ATOMIC_ACQUIRE);
         tinyasr_task task = p->task;
         void *ctx = p->task_ctx;
@@ -155,9 +159,7 @@ static void stop_workers(tv_pool *p) {
     __atomic_store_n(&p->shutdown, 1, __ATOMIC_RELEASE);
     pthread_cond_broadcast(&p->cv_start);
     pthread_mutex_unlock(&p->mu);
-    for (uint32_t i = 0; i < p->n_extra; i++) {
-        pthread_join(p->threads[i], NULL);
-    }
+    for (uint32_t i = 0; i < p->n_extra; i++) { pthread_join(p->threads[i], NULL); }
     free(p->threads);
     p->threads = NULL;
     p->n_extra = 0;
@@ -199,9 +201,7 @@ void tv_pool_set_callback(tv_pool *p, tinyasr_parallel_for fn, void *user, uint3
     p->n_total = fn ? (threads > 1 ? threads : 1) : 1;
 }
 
-uint32_t tv_pool_threads(const tv_pool *p) {
-    return p ? p->n_total : 1;
-}
+uint32_t tv_pool_threads(const tv_pool *p) { return p ? p->n_total : 1; }
 
 static void start_workers_if_needed(tv_pool *p) {
     if (p->user_fn || p->n_total <= 1 || p->threads) return;
@@ -220,7 +220,11 @@ static void start_workers_if_needed(tv_pool *p) {
         return;
     }
     for (uint32_t i = 0; i < p->n_extra; i++) {
-        pthread_create(&p->threads[i], NULL, worker_main, p);
+        if (pthread_create(&p->threads[i], NULL, worker_main, p) != 0) {
+            p->n_extra = i;
+            p->n_total = i + 1;
+            break;
+        }
     }
 }
 
@@ -262,8 +266,6 @@ void tv_pool_run(tv_pool *p, size_t count, size_t work, tinyasr_task task, void 
         cpu_relax();
     }
     pthread_mutex_lock(&p->mu);
-    while (__atomic_load_n(&p->done, __ATOMIC_ACQUIRE) < p->n_extra) {
-        pthread_cond_wait(&p->cv_done, &p->mu);
-    }
+    while (__atomic_load_n(&p->done, __ATOMIC_ACQUIRE) < p->n_extra) { pthread_cond_wait(&p->cv_done, &p->mu); }
     pthread_mutex_unlock(&p->mu);
 }

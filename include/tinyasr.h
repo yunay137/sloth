@@ -25,13 +25,11 @@ uint32_t tinyasr_version(void);
 const char *tinyvoice_backend_name(void);
 
 /* Load model from memory buffer (.tzf uncompressed INT4 Zipformer). vad may be NULL (uses built-in lightweight VAD). */
-tinyasr_models *tinyasr_load(const uint8_t *asr, size_t asr_len,
-                             const uint8_t *vad, size_t vad_len,
-                             char *err, size_t err_len);
+tinyasr_models *tinyasr_load(const uint8_t *asr, size_t asr_len, const uint8_t *vad, size_t vad_len, char *err,
+                             size_t err_len);
 
 /* Stream-load .tzf directly from disk (never holds raw file buffer alongside packed weights). */
-tinyasr_models *tinyasr_load_file(const char *asr_path, const char *vad_path,
-                                  char *err, size_t err_len);
+tinyasr_models *tinyasr_load_file(const char *asr_path, const char *vad_path, char *err, size_t err_len);
 
 void tinyasr_free(tinyasr_models *m);
 uint32_t tinyasr_chunk_ms(const tinyasr_models *m);
@@ -42,8 +40,7 @@ const char *tinyasr_lang(const tinyasr_models *m, uint32_t i);
 typedef void (*tinyasr_task)(void *ctx, size_t i);
 typedef void (*tinyasr_parallel_for)(void *user, size_t n, tinyasr_task task, void *ctx);
 void tinyasr_set_threads(tinyasr_models *m, uint32_t threads);
-void tinyasr_set_parallel_for(tinyasr_models *m, tinyasr_parallel_for parallel_for,
-                              void *user, uint32_t threads);
+void tinyasr_set_parallel_for(tinyasr_models *m, tinyasr_parallel_for parallel_for, void *user, uint32_t threads);
 
 /* Streaming live recognition session (one language per session).
  * push / finish return UTF-8 JSON array of events:
@@ -51,14 +48,12 @@ void tinyasr_set_parallel_for(tinyasr_models *m, tinyasr_parallel_for parallel_f
  *   [{"type":"commit","words":[{"text":"Hello,","start":0.12,"end":0.48}]}]
  *   [{"type":"eou","at":1.20,"p":0.91}]
  */
-tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang,
-                                     double (*clock)(void), uint32_t beam,
+tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang, double (*clock)(void), uint32_t beam,
                                      int low_cpu, char *err, size_t err_len);
 const char *tinyasr_session_push(tinyasr_session *s, const float *pcm, size_t n);
 const char *tinyasr_session_finish(tinyasr_session *s);
 const char *tinyasr_session_lang(const tinyasr_session *s);
-void tinyasr_session_set_context(tinyasr_session *s, const char *title,
-                                 const char *description, const char *caption,
+void tinyasr_session_set_context(tinyasr_session *s, const char *title, const char *description, const char *caption,
                                  float score);
 /* tinyvoice Qwen4-inspired instant typing controls (100% optional, ABI-safe extension):
  *   hop_ms > 0 (e.g. 80): enables DFlash2-style speculative lookahead emitting live words in `tail`
@@ -74,10 +69,8 @@ void tinyasr_session_free(tinyasr_session *s);
 /* Full-context file transcription (bounded sliding window for long audio).
  * tinyasr_file_next returns JSON array of {"text","start","end"} or NULL when more audio is needed.
  */
-tinyasr_file *tinyasr_file_new(const tinyasr_models *m, const char *lang,
-                               uint32_t beam, char *err, size_t err_len);
-void tinyasr_file_set_context(tinyasr_file *f, const char *title,
-                              const char *description, const char *caption,
+tinyasr_file *tinyasr_file_new(const tinyasr_models *m, const char *lang, uint32_t beam, char *err, size_t err_len);
+void tinyasr_file_set_context(tinyasr_file *f, const char *title, const char *description, const char *caption,
                               float score);
 void tinyasr_file_push(tinyasr_file *f, const float *pcm, size_t n);
 void tinyasr_file_finish(tinyasr_file *f);

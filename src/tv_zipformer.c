@@ -1,10 +1,12 @@
 #include "tv_internal.h"
-#if defined(__aarch64__) || defined(_M_ARM64)
-  #include <arm_neon.h>
-  #define TV_ZF_NEON 1
+#if defined(TV_FORCE_SCALAR)
+/* Portable C11 encoder helpers only. */
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#include <arm_neon.h>
+#define TV_ZF_NEON 1
 #elif defined(__AVX2__)
-  #include <immintrin.h>
-  #define TV_ZF_AVX2 1
+#include <immintrin.h>
+#define TV_ZF_AVX2 1
 #endif
 
 #ifdef TV_PROFILE
@@ -49,9 +51,7 @@ static void apply_bypass(const float *orig, float *x, const float *scale, int ro
             _mm256_storeu_ps(xrow + c, _mm256_fmadd_ps(_mm256_sub_ps(xv, o), sc, o));
         }
 #endif
-        for (; c < d; c++) {
-            xrow[c] = orow[c] + (xrow[c] - orow[c]) * scale[c];
-        }
+        for (; c < d; c++) { xrow[c] = orow[c] + (xrow[c] - orow[c]) * scale[c]; }
     }
 }
 
@@ -70,7 +70,8 @@ static void rel_pe_row(float v, int dim, float *out) {
     out[dim - 1] = 1.0f;
 }
 
-static float *cat_cache(float **cache, size_t cache_len, const float *new_data, size_t new_len, int mutate, tv_arena *arena) {
+static float *cat_cache(float **cache, size_t cache_len, const float *new_data, size_t new_len, int mutate,
+                        tv_arena *arena) {
     if (!cache || cache_len == 0) {
         float *out = arena ? tv_arena_alloc_f32(arena, new_len) : (float *)tv_malloc(new_len * sizeof(float));
         memcpy(out, new_data, new_len * sizeof(float));
@@ -80,9 +81,7 @@ static float *cat_cache(float **cache, size_t cache_len, const float *new_data, 
     float *all = arena ? tv_arena_alloc_f32(arena, total) : (float *)tv_malloc(total * sizeof(float));
     memcpy(all, *cache, cache_len * sizeof(float));
     memcpy(all + cache_len, new_data, new_len * sizeof(float));
-    if (mutate) {
-        memcpy(*cache, all + (total - cache_len), cache_len * sizeof(float));
-    }
+    if (mutate) { memcpy(*cache, all + (total - cache_len), cache_len * sizeof(float)); }
     return all;
 }
 
@@ -154,8 +153,7 @@ static void conv3_block_task(void *vctx, size_t blk) {
     if (col != col_stk) free(col);
 }
 
-static float *conv3_im2col(const float *x, int t, int f, int cin,
-                           const tv_linear *lin, int st, int sf, int pf, int pad,
+static float *conv3_im2col(const float *x, int t, int f, int cin, const tv_linear *lin, int st, int sf, int pf, int pad,
                            int *out_to, int *out_fo, tv_pool *pool) {
     int to = (t - 3) / st + 1;
     int fo = (f + 2 * pf - 3) / sf + 1;
@@ -166,7 +164,7 @@ static float *conv3_im2col(const float *x, int t, int f, int cin,
     if (tb > 32) tb = 32;
     float *y = (float *)tv_calloc((size_t)(to + 2 * pad) * fo * n, sizeof(float));
     int n_blocks = (to + tb - 1) / tb;
-    conv3_ctx ctx = { x, y + (size_t)pad * fo * n, lin, t, f, cin, to, fo, st, sf, pf, tb };
+    conv3_ctx ctx = {x, y + (size_t)pad * fo * n, lin, t, f, cin, to, fo, st, sf, pf, tb};
     tv_pool_run(pool, (size_t)n_blocks, (size_t)to * fo * kk * n, conv3_block_task, &ctx);
     *out_to = to;
     *out_fo = fo;
@@ -206,14 +204,19 @@ static void convnext_block_task(void *vctx, size_t blk) {
                     int ch = 0;
 #if defined(TV_ZF_NEON)
                     for (; ch + 16 <= TV_SUB_C3; ch += 16) {
-                        vst1q_f32(acc + ch + 0,  vfmaq_f32(vld1q_f32(acc + ch + 0),  vld1q_f32(w + ch + 0),  vld1q_f32(x + ch + 0)));
-                        vst1q_f32(acc + ch + 4,  vfmaq_f32(vld1q_f32(acc + ch + 4),  vld1q_f32(w + ch + 4),  vld1q_f32(x + ch + 4)));
-                        vst1q_f32(acc + ch + 8,  vfmaq_f32(vld1q_f32(acc + ch + 8),  vld1q_f32(w + ch + 8),  vld1q_f32(x + ch + 8)));
-                        vst1q_f32(acc + ch + 12, vfmaq_f32(vld1q_f32(acc + ch + 12), vld1q_f32(w + ch + 12), vld1q_f32(x + ch + 12)));
+                        vst1q_f32(acc + ch + 0,
+                                  vfmaq_f32(vld1q_f32(acc + ch + 0), vld1q_f32(w + ch + 0), vld1q_f32(x + ch + 0)));
+                        vst1q_f32(acc + ch + 4,
+                                  vfmaq_f32(vld1q_f32(acc + ch + 4), vld1q_f32(w + ch + 4), vld1q_f32(x + ch + 4)));
+                        vst1q_f32(acc + ch + 8,
+                                  vfmaq_f32(vld1q_f32(acc + ch + 8), vld1q_f32(w + ch + 8), vld1q_f32(x + ch + 8)));
+                        vst1q_f32(acc + ch + 12,
+                                  vfmaq_f32(vld1q_f32(acc + ch + 12), vld1q_f32(w + ch + 12), vld1q_f32(x + ch + 12)));
                     }
 #elif defined(TV_ZF_AVX2)
                     for (; ch + 8 <= TV_SUB_C3; ch += 8) {
-                        _mm256_storeu_ps(acc + ch, _mm256_fmadd_ps(_mm256_loadu_ps(w + ch), _mm256_loadu_ps(x + ch), _mm256_loadu_ps(acc + ch)));
+                        _mm256_storeu_ps(acc + ch, _mm256_fmadd_ps(_mm256_loadu_ps(w + ch), _mm256_loadu_ps(x + ch),
+                                                                   _mm256_loadu_ps(acc + ch)));
                     }
 #endif
                     for (; ch < TV_SUB_C3; ch++) acc[ch] += w[ch] * x[ch];
@@ -241,8 +244,9 @@ static float *run_convnext(const tv_embed *emb, const float *rows, int t_in, tv_
     if (t <= 0) return out;
     int tb = 4;
     int n_blocks = (t + tb - 1) / tb;
-    cnext_ctx ctx = { emb, rows, out, t, tb };
-    tv_pool_run(pool, (size_t)n_blocks, (size_t)t * TV_SUB_FW * 2 * TV_SUB_C3 * emb->pw1.rows, convnext_block_task, &ctx);
+    cnext_ctx ctx = {emb, rows, out, t, tb};
+    tv_pool_run(pool, (size_t)n_blocks, (size_t)t * TV_SUB_FW * 2 * TV_SUB_C3 * emb->pw1.rows, convnext_block_task,
+                &ctx);
     return out;
 }
 
@@ -256,8 +260,14 @@ static void ff_add_to(const tv_ff *ff, float *x, int t, int d, tv_arena *arena, 
     tv_swoosh_l(h, (size_t)t * hid);
     tv_linear_apply(&ff->out, h, t, o, pool);
     for (size_t i = 0; i < (size_t)t * d; i++) x[i] += o[i];
-    if (arena) tv_arena_reset(arena, mk);
-    else { free(h); free(o); }
+    if (arena) {
+        tv_arena_maybe_free(arena, h);
+        tv_arena_maybe_free(arena, o);
+        tv_arena_reset(arena, mk);
+    } else {
+        free(h);
+        free(o);
+    }
 }
 
 static float *weighted_sum(const float *wts, int heads, int t, int tk, const float *v, int hd, tv_arena *arena) {
@@ -318,7 +328,8 @@ static void attn_head_task(void *vctx, size_t hidx) {
             for (int j = 0; j < tk; j++) row[j] += pq * pr[j];
         }
         if (c->masked) {
-            for (int j = 0; j < tk; j++) if (c->masked[j]) row[j] = -1000.0f;
+            for (int j = 0; j < tk; j++)
+                if (c->masked[j]) row[j] = -1000.0f;
         }
         tv_softmax_inplace(row, (size_t)tk);
     }
@@ -326,9 +337,8 @@ static void attn_head_task(void *vctx, size_t hidx) {
     if (pt_tmp && pt_tmp != pt_stk) free(pt_tmp);
 }
 
-static float *attn_weights_apply(const tv_attn_wts *aw, const float *x, int t,
-                                 tv_layer_state *ls, int left, const uint8_t *masked,
-                                 const float *pe, int mutate, tv_arena *arena, tv_pool *pool) {
+static float *attn_weights_apply(const tv_attn_wts *aw, const float *x, int t, tv_layer_state *ls, int left,
+                                 const uint8_t *masked, const float *pe, int mutate, tv_arena *arena, tv_pool *pool) {
     int h = aw->heads, qd = aw->qd, pd = aw->pd;
     int qdim = h * qd;
     int w = 2 * qdim + h * pd;
@@ -338,7 +348,8 @@ static float *attn_weights_apply(const tv_attn_wts *aw, const float *x, int t,
     float *y = arena ? tv_arena_alloc_f32(arena, (size_t)t * w) : (float *)tv_malloc((size_t)t * w * sizeof(float));
     tv_linear_apply(&aw->in_proj, x, t, y, pool);
 
-    float *k_new = arena ? tv_arena_alloc_f32(arena, (size_t)t * qdim) : (float *)tv_malloc((size_t)t * qdim * sizeof(float));
+    float *k_new =
+        arena ? tv_arena_alloc_f32(arena, (size_t)t * qdim) : (float *)tv_malloc((size_t)t * qdim * sizeof(float));
     for (int i = 0; i < t; i++) {
         memcpy(k_new + (size_t)i * qdim, y + (size_t)i * w + qdim, (size_t)qdim * sizeof(float));
     }
@@ -354,7 +365,8 @@ static float *attn_weights_apply(const tv_attn_wts *aw, const float *x, int t,
     } else if (ls && ls->spec_pos_pt[1] && ls->spec_pos_left[1] == left && ls->spec_pos_t[1] == t) {
         pos_pt_cached = ls->spec_pos_pt[1];
     } else {
-        p = arena ? tv_arena_alloc_f32(arena, (size_t)np * h * pd) : (float *)tv_malloc((size_t)np * h * pd * sizeof(float));
+        p = arena ? tv_arena_alloc_f32(arena, (size_t)np * h * pd)
+                  : (float *)tv_malloc((size_t)np * h * pd * sizeof(float));
         tv_linear_apply(&aw->pos, pe, np, p, pool);
         if (ls) {
             size_t pt_elems = (size_t)h * pd * np;
@@ -367,9 +379,7 @@ static float *attn_weights_apply(const tv_attn_wts *aw, const float *x, int t,
                 for (int hh = 0; hh < h; hh++) {
                     float *dst = pt_buf + (size_t)hh * pd * np;
                     for (int n = 0; n < np; n++) {
-                        for (int cc = 0; cc < pd; cc++) {
-                            dst[cc * np + n] = p[(size_t)n * h * pd + hh * pd + cc];
-                        }
+                        for (int cc = 0; cc < pd; cc++) { dst[cc * np + n] = p[(size_t)n * h * pd + hh * pd + cc]; }
                     }
                 }
                 *slot_ptr = pt_buf;
@@ -380,21 +390,32 @@ static float *attn_weights_apply(const tv_attn_wts *aw, const float *x, int t,
         }
     }
 
-    float *out = arena ? tv_arena_alloc_f32(arena, (size_t)h * t * tk) : (float *)tv_malloc((size_t)h * t * tk * sizeof(float));
-    attn_head_ctx ctx = { y, k_all, p, pos_pt_cached, masked, out, h, qd, pd, w, qdim, t, tk, np };
+    float *out =
+        arena ? tv_arena_alloc_f32(arena, (size_t)h * t * tk) : (float *)tv_malloc((size_t)h * t * tk * sizeof(float));
+    attn_head_ctx ctx = {y, k_all, p, pos_pt_cached, masked, out, h, qd, pd, w, qdim, t, tk, np};
     tv_pool_run(pool, (size_t)h, (size_t)h * t * tk * (qd + pd), attn_head_task, &ctx);
-    if (!arena) { free(p); free(k_all); free(y); }
+    if (arena) {
+        tv_arena_maybe_free(arena, p);
+        tv_arena_maybe_free(arena, k_all);
+        tv_arena_maybe_free(arena, y);
+    } else {
+        free(p);
+        free(k_all);
+        free(y);
+    }
     return out;
 }
 
-static void nonlin_add_to(const tv_nonlin_attn *na, float *x, int t, int d,
-                          const float *wts, int left, int tk, float **cache, int mutate, tv_arena *arena, tv_pool *pool) {
+static void nonlin_add_to(const tv_nonlin_attn *na, float *x, int t, int d, const float *wts, int left, int tk,
+                          float **cache, int mutate, tv_arena *arena, tv_pool *pool) {
     int hid = na->hid;
     size_t mk = arena ? tv_arena_mark(arena) : 0;
-    float *z = arena ? tv_arena_alloc_f32(arena, (size_t)t * 3 * hid) : (float *)tv_malloc((size_t)t * 3 * hid * sizeof(float));
+    float *z = arena ? tv_arena_alloc_f32(arena, (size_t)t * 3 * hid)
+                     : (float *)tv_malloc((size_t)t * 3 * hid * sizeof(float));
     tv_linear_apply(&na->inp, x, t, z, pool);
 
-    float *xs_new = arena ? tv_arena_alloc_f32(arena, (size_t)t * hid) : (float *)tv_malloc((size_t)t * hid * sizeof(float));
+    float *xs_new =
+        arena ? tv_arena_alloc_f32(arena, (size_t)t * hid) : (float *)tv_malloc((size_t)t * hid * sizeof(float));
     for (int i = 0; i < t; i++) {
         const float *zr = z + (size_t)i * 3 * hid;
         float *xr = xs_new + (size_t)i * hid;
@@ -403,7 +424,8 @@ static void nonlin_add_to(const tv_nonlin_attn *na, float *x, int t, int d,
         for (int c = 0; c < hid; c++) xr[c] *= zr[hid + c];
     }
     float *xs = cat_cache(cache, (size_t)left * hid, xs_new, (size_t)t * hid, mutate, arena);
-    if (!arena) free(xs_new);
+    if (arena) tv_arena_maybe_free(arena, xs_new);
+    else free(xs_new);
 
     float *o = weighted_sum(wts, 1, t, tk, xs, hid, arena);
     for (int i = 0; i < t; i++) {
@@ -414,25 +436,45 @@ static void nonlin_add_to(const tv_nonlin_attn *na, float *x, int t, int d,
     float *y = arena ? tv_arena_alloc_f32(arena, (size_t)t * d) : (float *)tv_malloc((size_t)t * d * sizeof(float));
     tv_linear_apply(&na->out, o, t, y, pool);
     for (size_t i = 0; i < (size_t)t * d; i++) x[i] += y[i];
-    if (arena) tv_arena_reset(arena, mk);
-    else { free(o); free(y); free(xs); free(z); }
+    if (arena) {
+        tv_arena_maybe_free(arena, o);
+        tv_arena_maybe_free(arena, y);
+        tv_arena_maybe_free(arena, xs);
+        tv_arena_maybe_free(arena, z);
+        tv_arena_reset(arena, mk);
+    } else {
+        free(o);
+        free(y);
+        free(xs);
+        free(z);
+    }
 }
 
-static void self_attn_add_to(const tv_self_attn *sa, float *x, int t, int d,
-                             const float *wts, int left, int tk, float **cache, int mutate, tv_arena *arena, tv_pool *pool) {
+static void self_attn_add_to(const tv_self_attn *sa, float *x, int t, int d, const float *wts, int left, int tk,
+                             float **cache, int mutate, tv_arena *arena, tv_pool *pool) {
     int vd = sa->inp.rows;
     int hd = vd / sa->heads;
     size_t mk = arena ? tv_arena_mark(arena) : 0;
-    float *v_new = arena ? tv_arena_alloc_f32(arena, (size_t)t * vd) : (float *)tv_malloc((size_t)t * vd * sizeof(float));
+    float *v_new =
+        arena ? tv_arena_alloc_f32(arena, (size_t)t * vd) : (float *)tv_malloc((size_t)t * vd * sizeof(float));
     tv_linear_apply(&sa->inp, x, t, v_new, pool);
     float *v = cat_cache(cache, (size_t)left * vd, v_new, (size_t)t * vd, mutate, arena);
-    if (!arena) free(v_new);
+    if (arena) tv_arena_maybe_free(arena, v_new);
+    else free(v_new);
     float *o = weighted_sum(wts, sa->heads, t, tk, v, hd, arena);
     float *y = arena ? tv_arena_alloc_f32(arena, (size_t)t * d) : (float *)tv_malloc((size_t)t * d * sizeof(float));
     tv_linear_apply(&sa->out, o, t, y, pool);
     for (size_t i = 0; i < (size_t)t * d; i++) x[i] += y[i];
-    if (arena) tv_arena_reset(arena, mk);
-    else { free(o); free(y); free(v); }
+    if (arena) {
+        tv_arena_maybe_free(arena, o);
+        tv_arena_maybe_free(arena, y);
+        tv_arena_maybe_free(arena, v);
+        tv_arena_reset(arena, mk);
+    } else {
+        free(o);
+        free(y);
+        free(v);
+    }
 }
 
 /* Parallel depthwise + chunkwise conv */
@@ -461,9 +503,12 @@ static void cm_dw_task(void *vctx, size_t blk) {
             const float *pr = c->pad + (size_t)(i + u) * d;
             int ch = 0;
 #if defined(TV_ZF_NEON)
-            for (; ch + 4 <= d; ch += 4) vst1q_f32(a + ch, vfmaq_f32(vld1q_f32(a + ch), vld1q_f32(cw + ch), vld1q_f32(pr + ch)));
+            for (; ch + 4 <= d; ch += 4)
+                vst1q_f32(a + ch, vfmaq_f32(vld1q_f32(a + ch), vld1q_f32(cw + ch), vld1q_f32(pr + ch)));
 #elif defined(TV_ZF_AVX2)
-            for (; ch + 8 <= d; ch += 8) _mm256_storeu_ps(a + ch, _mm256_fmadd_ps(_mm256_loadu_ps(cw + ch), _mm256_loadu_ps(pr + ch), _mm256_loadu_ps(a + ch)));
+            for (; ch + 8 <= d; ch += 8)
+                _mm256_storeu_ps(a + ch, _mm256_fmadd_ps(_mm256_loadu_ps(cw + ch), _mm256_loadu_ps(pr + ch),
+                                                         _mm256_loadu_ps(a + ch)));
 #endif
             for (; ch < d; ch++) a[ch] += cw[ch] * pr[ch];
         }
@@ -475,9 +520,12 @@ static void cm_dw_task(void *vctx, size_t blk) {
             const float *gr = c->g + (size_t)(i + u - lp) * d;
             int ch = 0;
 #if defined(TV_ZF_NEON)
-            for (; ch + 4 <= d; ch += 4) vst1q_f32(b + ch, vfmaq_f32(vld1q_f32(b + ch), vld1q_f32(kw + ch), vld1q_f32(gr + ch)));
+            for (; ch + 4 <= d; ch += 4)
+                vst1q_f32(b + ch, vfmaq_f32(vld1q_f32(b + ch), vld1q_f32(kw + ch), vld1q_f32(gr + ch)));
 #elif defined(TV_ZF_AVX2)
-            for (; ch + 8 <= d; ch += 8) _mm256_storeu_ps(b + ch, _mm256_fmadd_ps(_mm256_loadu_ps(kw + ch), _mm256_loadu_ps(gr + ch), _mm256_loadu_ps(b + ch)));
+            for (; ch + 8 <= d; ch += 8)
+                _mm256_storeu_ps(b + ch, _mm256_fmadd_ps(_mm256_loadu_ps(kw + ch), _mm256_loadu_ps(gr + ch),
+                                                         _mm256_loadu_ps(b + ch)));
 #endif
             for (; ch < d; ch++) b[ch] += kw[ch] * gr[ch];
         }
@@ -500,20 +548,22 @@ static void cm_dw_task(void *vctx, size_t blk) {
     if (b != b_stk) free(b);
 }
 
-static void conv_add_to(const tv_conv_mod *cm, float *x, int t, float **cache, int mutate, tv_arena *arena, tv_pool *pool) {
+static void conv_add_to(const tv_conv_mod *cm, float *x, int t, float **cache, int mutate, tv_arena *arena,
+                        tv_pool *pool) {
     int d = cm->dim, k = cm->kernel, lp = k / 2;
     size_t mk = arena ? tv_arena_mark(arena) : 0;
-    float *z = arena ? tv_arena_alloc_f32(arena, (size_t)t * 2 * d) : (float *)tv_malloc((size_t)t * 2 * d * sizeof(float));
+    float *z =
+        arena ? tv_arena_alloc_f32(arena, (size_t)t * 2 * d) : (float *)tv_malloc((size_t)t * 2 * d * sizeof(float));
     tv_linear_apply(&cm->inp, x, t, z, pool);
 
     float *g = arena ? tv_arena_alloc_f32(arena, (size_t)t * d) : (float *)tv_malloc((size_t)t * d * sizeof(float));
-    for (int i = 0; i < t; i++) {
-        tv_sigmoid_mul_inplace(z + (size_t)i * 2 * d, d, g + (size_t)i * d);
-    }
-    if (!arena) free(z);
+    for (int i = 0; i < t; i++) { tv_sigmoid_mul_inplace(z + (size_t)i * 2 * d, d, g + (size_t)i * d); }
+    if (arena) tv_arena_maybe_free(arena, z);
+    else free(z);
 
     size_t pad_len = (size_t)lp * d;
-    float *pad = arena ? tv_arena_alloc_f32(arena, pad_len + (size_t)t * d) : (float *)tv_malloc((pad_len + (size_t)t * d) * sizeof(float));
+    float *pad = arena ? tv_arena_alloc_f32(arena, pad_len + (size_t)t * d)
+                       : (float *)tv_malloc((pad_len + (size_t)t * d) * sizeof(float));
     if (cache && *cache) memcpy(pad, *cache, pad_len * sizeof(float));
     else memset(pad, 0, pad_len * sizeof(float));
     memcpy(pad + pad_len, g, (size_t)t * d * sizeof(float));
@@ -522,20 +572,32 @@ static void conv_add_to(const tv_conv_mod *cm, float *x, int t, float **cache, i
     float *yo = arena ? tv_arena_alloc_f32(arena, (size_t)t * d) : (float *)tv_malloc((size_t)t * d * sizeof(float));
     int tb = 32;
     int n_blocks = (t + tb - 1) / tb;
-    cm_dw_ctx ctx = { cm, pad, g, yo, t, tb };
+    cm_dw_ctx ctx = {cm, pad, g, yo, t, tb};
     tv_pool_run(pool, (size_t)n_blocks, (size_t)t * d * (cm->half + k), cm_dw_task, &ctx);
-    if (!arena) { free(g); free(pad); }
+    if (arena) {
+        tv_arena_maybe_free(arena, g);
+        tv_arena_maybe_free(arena, pad);
+    } else {
+        free(g);
+        free(pad);
+    }
 
     tv_swoosh_r(yo, (size_t)t * d);
     float *y = arena ? tv_arena_alloc_f32(arena, (size_t)t * d) : (float *)tv_malloc((size_t)t * d * sizeof(float));
     tv_linear_apply(&cm->out, yo, t, y, pool);
     for (size_t i = 0; i < (size_t)t * d; i++) x[i] += y[i];
-    if (arena) tv_arena_reset(arena, mk);
-    else { free(y); free(yo); }
+    if (arena) {
+        tv_arena_maybe_free(arena, y);
+        tv_arena_maybe_free(arena, yo);
+        tv_arena_reset(arena, mk);
+    } else {
+        free(y);
+        free(yo);
+    }
 }
 
-static void run_layers(const tv_stack *st, float *x, int t, tv_stack_state *st_state,
-                       int left, const uint8_t *masked, int pos_dim, int mutate, tv_arena *arena, tv_pool *pool) {
+static void run_layers(const tv_stack *st, float *x, int t, tv_stack_state *st_state, int left, const uint8_t *masked,
+                       int pos_dim, int mutate, tv_arena *arena, tv_pool *pool) {
     int d = st->dim;
     int tk = left + t;
     int np = left + 2 * t - 1;
@@ -543,7 +605,7 @@ static void run_layers(const tv_stack *st, float *x, int t, tv_stack_state *st_s
     size_t mk_st = arena ? tv_arena_mark(arena) : 0;
 
     float *pe = NULL;
-    int pe_owned = 0;
+    int pe_heap = 0;
     if (st_state && st_state->pe && st_state->pe_left == left && st_state->pe_t == t) {
         pe = st_state->pe;
     } else if (st_state && st_state->spec_pe[0] && st_state->spec_pe_left[0] == left && st_state->spec_pe_t[0] == t) {
@@ -565,8 +627,9 @@ static void run_layers(const tv_stack *st, float *x, int t, tv_stack_state *st_s
             }
         }
         if (!pe) {
-            pe = arena ? tv_arena_alloc_f32(arena, (size_t)np * pos_dim) : (float *)tv_malloc((size_t)np * pos_dim * sizeof(float));
-            pe_owned = (arena == NULL);
+            pe = arena ? tv_arena_alloc_f32(arena, (size_t)np * pos_dim)
+                       : (float *)tv_malloc((size_t)np * pos_dim * sizeof(float));
+            pe_heap = !(arena && tv_arena_owns(arena, pe));
         }
         for (int i = 0; i < np; i++) {
             rel_pe_row((float)i - (float)(left + t - 1), pos_dim, pe + (size_t)i * pos_dim);
@@ -620,19 +683,22 @@ static void run_layers(const tv_stack *st, float *x, int t, tv_stack_state *st_s
 #endif
         apply_bias_norm(&ly->norm, x, t);
         apply_bypass(orig, x, ly->bypass, t, d);
-        if (arena) tv_arena_reset(arena, mk_l);
-        else free(wts);
+        if (arena) {
+            tv_arena_maybe_free(arena, wts);
+            tv_arena_reset(arena, mk_l);
+        } else free(wts);
     }
-    if (arena) tv_arena_reset(arena, mk_st);
-    else {
+    if (arena) {
+        tv_arena_maybe_free(arena, orig);
+        tv_arena_reset(arena, mk_st);
+    } else {
         free(orig);
-        if (pe_owned) free(pe);
     }
+    if (pe_heap) free(pe);
 }
 
-static float *encode_stacks(const tinyasr_models *m, float *e, int t,
-                            tv_stack_state *states, const uint8_t *masked_full,
-                            int mutate, tv_arena *arena, int *out_te) {
+static float *encode_stacks(const tinyasr_models *m, float *e, int t, tv_stack_state *states,
+                            const uint8_t *masked_full, int mutate, tv_arena *arena, int *out_te) {
     float **outs = (float **)tv_calloc((size_t)m->n_stacks, sizeof(float *));
     float *cur = e;
     int cd = m->stacks[0].dim;
@@ -654,14 +720,16 @@ static float *encode_stacks(const tinyasr_models *m, float *e, int t,
         tv_stack_state *ss = states ? &states[s] : NULL;
         if (st->ds == 1) {
             uint8_t *msk = (uint8_t *)tv_calloc((size_t)(left + t), 1);
-            if (masked_full) for (int j = 0; j < left; j++) msk[j] = masked_full[j];
+            if (masked_full)
+                for (int j = 0; j < left; j++) msk[j] = masked_full[j];
             run_layers(st, cur, t, ss, left, msk, m->pos_dim, mutate, arena, m->pool);
             free(msk);
         } else {
             int dt = 0;
             float *y = downsample_seq(cur, t, st->dim, st->down, st->ds, &dt);
             uint8_t *msk = (uint8_t *)tv_calloc((size_t)(left + dt), 1);
-            if (masked_full) for (int j = 0; j < left; j++) msk[j] = masked_full[j * st->ds];
+            if (masked_full)
+                for (int j = 0; j < left; j++) msk[j] = masked_full[j * st->ds];
             run_layers(st, y, dt, ss, left, msk, m->pos_dim, mutate, arena, m->pool);
             free(msk);
             float *up = (float *)tv_malloc((size_t)t * st->dim * sizeof(float));
@@ -680,11 +748,20 @@ static float *encode_stacks(const tinyasr_models *m, float *e, int t,
 
     int last = m->n_stacks - 1;
     int p_s[16], p_a[16], p_b[16], np = 0;
-    p_s[np] = last; p_a[np] = 0; p_b[np] = m->stacks[last].dim; np++;
+    p_s[np] = last;
+    p_a[np] = 0;
+    p_b[np] = m->stacks[last].dim;
+    np++;
     int od = m->stacks[last].dim;
     for (int i = last - 1; i >= 0; i--) {
         int d = m->stacks[i].dim;
-        if (d > od) { p_s[np] = i; p_a[np] = od; p_b[np] = d; np++; od = d; }
+        if (d > od) {
+            p_s[np] = i;
+            p_a[np] = od;
+            p_b[np] = d;
+            np++;
+            od = d;
+        }
     }
     float *full = (float *)tv_malloc((size_t)t * od * sizeof(float));
     for (int i = 0; i < t; i++) {
@@ -718,7 +795,11 @@ static float *embed_convs(const tinyasr_models *m, const float *feats, int t, in
 float *tv_encode_full(const tinyasr_models *m, const float *feats, int t, int lang, int *out_te) {
     int tc = 0;
     float *rows = embed_convs(m, feats, t, 3, &tc);
-    if (tc <= 0) { free(rows); *out_te = 0; return NULL; }
+    if (tc <= 0) {
+        free(rows);
+        *out_te = 0;
+        return NULL;
+    }
     float *x = run_convnext(&m->embed, rows, tc + 6, m->pool);
     free(rows);
     float *e = (float *)tv_malloc((size_t)tc * m->d0 * sizeof(float));
@@ -775,9 +856,8 @@ void tv_stream_states_free(const tinyasr_models *m, tv_stack_state *st) {
     free(st);
 }
 
-float *tv_encode_chunk(const tinyasr_models *m, const float *feats, int win_t, int lang,
-                       float *embed_cache, tv_stack_state *states, int *processed,
-                       tv_arena *arena, int *out_te) {
+float *tv_encode_chunk(const tinyasr_models *m, const float *feats, int win_t, int lang, float *embed_cache,
+                       tv_stack_state *states, int *processed, tv_arena *arena, int *out_te) {
     int tc_full = 0;
     float *crows = embed_convs(m, feats, win_t, 0, &tc_full);
     int row_len = TV_SUB_FW * TV_SUB_C3;
@@ -812,14 +892,18 @@ float *tv_encode_chunk(const tinyasr_models *m, const float *feats, int win_t, i
 /* DFlash2-inspired zero-copy speculative lookahead:
  * Computes live encoder frames from a read-only view of committed ring state WITHOUT mutating caches! */
 float *tv_encode_chunk_speculative(const tinyasr_models *m, const float *feats, int win_t, int lang,
-                                   const float *embed_cache, const tv_stack_state *states,
-                                   int processed, tv_arena *arena, int *out_te) {
+                                   const float *embed_cache, const tv_stack_state *states, int processed,
+                                   tv_arena *arena, int *out_te) {
 #ifdef TV_PROFILE
     double p0 = tv_prof_now_ms();
 #endif
     int tc_full = 0;
     float *crows = embed_convs(m, feats, win_t, 0, &tc_full);
-    if (tc_full <= 3) { free(crows); *out_te = 0; return NULL; }
+    if (tc_full <= 3) {
+        free(crows);
+        *out_te = 0;
+        return NULL;
+    }
     int row_len = TV_SUB_FW * TV_SUB_C3;
     float *all = (float *)tv_malloc((size_t)(tc_full + 3) * row_len * sizeof(float));
     memcpy(all, embed_cache, (size_t)3 * row_len * sizeof(float));
@@ -886,7 +970,8 @@ float tv_head_prob(const tinyasr_models *m, const float *enc, int te, const tv_t
         for (int c = 0; c < hd; c++) x[c] += w * h[(size_t)i * hd + c];
     }
     memcpy(x + hd, h + (size_t)(valid - 1) * hd, (size_t)hd * sizeof(float));
-    free(sc); free(h);
+    free(sc);
+    free(h);
 
     int csz = m->context;
     int dd = m->dec_dim;

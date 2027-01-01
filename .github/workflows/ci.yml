@@ -1,0 +1,144 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-simd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build SIMD backend with -Werror
+        run: make -j$(nproc) CFLAGS="-O3 -std=c11 -Wall -Wextra -Wpedantic -Werror -fPIC -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE"
+      - name: Unit tests
+        run: make test CFLAGS="-O3 -std=c11 -Wall -Wextra -Wpedantic -Werror -fPIC -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE"
+      - name: Unit tests with NDEBUG
+        run: |
+          make clean
+          make test CFLAGS="-O3 -std=c11 -DNDEBUG -Wall -Wextra -Wpedantic -Werror -fPIC -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE"
+
+  build-scalar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build scalar backend with -Werror
+        run: make -j$(nproc) SCALAR=1 CFLAGS="-O3 -std=c11 -Wall -Wextra -Wpedantic -Werror -fPIC -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE"
+      - name: Unit tests
+        run: make test SCALAR=1 CFLAGS="-O3 -std=c11 -Wall -Wextra -Wpedantic -Werror -fPIC -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE"
+      - name: Confirm scalar backend
+        run: |
+          make tinyvoice SCALAR=1 CFLAGS="-O3 -std=c11 -Wall -Wextra -Wpedantic -Werror -fPIC -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE"
+          ./tinyvoice --help 2>&1 | grep -q 'backend: scalar-c11'
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ASan/UBSan unit tests
+        run: make asan CC=gcc
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y clang-tidy clang-format cppcheck
+      - name: Source lint (realloc + platform)
+        run: python3 scripts/lint_src.py
+      - name: clang-format
+        run: clang-format --dry-run --Werror src/*.c src/*.h include/*.h cli/*.c tests/*.c
+      - name: cppcheck
+        run: >
+          cppcheck --std=c11 --enable=warning,performance,portability --inline-suppr
+          -Iinclude -Isrc --error-exitcode=1 --suppress=invalidPointerCast
+          src cli tests
+      - name: clang-tidy
+        run: >
+          clang-tidy src/*.c cli/*.c tests/*.c --quiet --warnings-as-errors='*' --
+          -std=c11 -Iinclude -Isrc -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -mavx2 -mfma -mf16c
+
+  android-ndk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install NDK
+        run: |
+          curl -fsSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+          sudo unzip -q /tmp/ndk.zip -d /opt
+          echo "ANDROID_NDK_HOME=/opt/android-ndk-r27c" >> "$GITHUB_ENV"
+      - name: Build armeabi-v7a
+        run: |
+          cmake -S mobile/android -B /tmp/ndk-v7a \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-24 -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/ndk-v7a -j$(nproc)
+          test -f /tmp/ndk-v7a/libtinyvoice.so
+      - name: Build arm64-v8a
+        run: |
+          cmake -S mobile/android -B /tmp/ndk-v8a \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/ndk-v8a -j$(nproc)
+          test -f /tmp/ndk-v8a/libtinyvoice.so
+
+  android-gradle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect Android app
+        id: app
+        run: |
+          APP=""
+          for d in mobile/android/app mobile/android/testapp mobile/android; do
+            if [[ -f "$d/settings.gradle" || -f "$d/settings.gradle.kts" ]]; then
+              if find "$d" -name '*.kt' -o -name '*.java' | grep -q .; then
+                APP="$d"
+                break
+              fi
+            fi
+          done
+          echo "dir=$APP" >> "$GITHUB_OUTPUT"
+          if [[ -z "$APP" ]]; then
+            echo "No Gradle app sources yet; stub job succeeds."
+          fi
+      - name: Set up JDK
+        if: steps.app.outputs.dir != ''
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Set up Android SDK
+        if: steps.app.outputs.dir != ''
+        uses: android-actions/setup-android@v3
+      - name: Set up Gradle
+        if: steps.app.outputs.dir != ''
+        uses: gradle/actions/setup-gradle@v4
+      - name: Assemble debug
+        if: steps.app.outputs.dir != ''
+        working-directory: ${{ steps.app.outputs.dir }}
+        run: |
+          if [[ -x ./gradlew ]]; then
+            ./gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
+
+  budget:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build release engine
+        run: make -j$(nproc)
+      - name: Cache reference model and clip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/tinyvoice
+          key: tinyvoice-testdata-v1
+      - name: Budget checks
+        run: ./scripts/check_budget.sh
