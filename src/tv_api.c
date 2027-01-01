@@ -102,6 +102,7 @@ struct tinyasr_session {
     float *open_pcm;
     size_t open_pcm_len;
     size_t open_pcm_cap;
+    tv_zap_stream_state *zap_state;
     float *zap_feats;
     size_t zap_feat_frames;
     double utter_t0;
@@ -161,6 +162,8 @@ tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang, 
             tv_set_err(err, err_len, "out of memory");
             return NULL;
         }
+    } else {
+        s->zap_state = tv_zap_stream_state_new(m);
     }
     tv_dec_init(m, &s->dec, li);
     if (!tv_arena_init(&s->arena, s->low_cpu ? (2u * 1024u * 1024u) : (4u * 1024u * 1024u))) {
@@ -305,7 +308,12 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
         int te = 0;
         float *enc = NULL;
         uint32_t frame0 = (uint32_t)((s->chunks * step) / 2);
-        if (m->is_zap) {
+        if (m->is_zap && s->zap_state) {
+            enc = tv_zap_encode_chunk(m, s->feats + off * TV_FBANK_BINS, win, s->lang, s->zap_state, &te);
+            int out_step = m->chunk / m->zap.out_ds;
+            if (out_step < 1) out_step = 1;
+            frame0 = (uint32_t)(s->chunks * out_step);
+        } else if (m->is_zap) {
             const float *chunk_feats = s->feats + off * TV_FBANK_BINS;
             int max_f = 2 * (m->left + m->chunk) + 13;
             if (s->zap_feat_frames == 0) {
@@ -582,6 +590,7 @@ void tinyasr_session_free(tinyasr_session *s) {
     free(s->embed_cache);
     free(s->open_pcm);
     free(s->zap_feats);
+    if (s->zap_state) tv_zap_stream_state_free(s->m, s->zap_state);
     if (s->states) tv_stream_states_free(s->m, s->states);
     tv_dec_free(&s->dec);
     tv_ctx_free(s->ctx_graph);

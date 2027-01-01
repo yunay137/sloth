@@ -577,3 +577,433 @@ void tv_zap_free(tv_zapformer *z) {
     }
     memset(z, 0, sizeof(*z));
 }
+
+
+/* ---------- Stateful chunk-by-chunk Zapformer streaming ---------- */
+typedef struct {
+    float *k_cache;     /* left_s * qdim */
+    float *v_cache;     /* left_s * vdim */
+    float *wm_cumsum;   /* vdim */
+    float *rwb;         /* (heads * pd) * n_lags (precomputed once) */
+    float *conv_cache;  /* (kernel - 1) * dim */
+    float *conv_cumsum; /* dim */
+    float cseq_run;
+    int cache_len;
+    int wm_count;
+    int conv_count;
+    int cseq_count;
+} tv_zap_layer_state;
+
+typedef struct {
+    int left_s;
+    int chunk_s;
+    int max_neg;
+    int n_lags;
+    int n_layers;
+    tv_zap_layer_state *layers;
+} tv_zap_stack_state;
+
+struct tv_zap_stream_state {
+    float *embed_cache; /* 3 * TV_ZAP_FW * TV_ZAP_C3 */
+    tv_zap_stack_state *stacks;
+    int n_stacks;
+};
+
+tv_zap_stream_state *tv_zap_stream_state_new(const tinyasr_models *m) {
+    if (!m || !m->is_zap || m->chunk <= 0 || m->zap.ds_max <= 0 || m->zap.out_ds <= 0) return NULL;
+    if ((m->chunk % m->zap.ds_max) != 0 || (m->chunk % m->zap.out_ds) != 0) return NULL;
+    tv_zap_stream_state *st = (tv_zap_stream_state *)tv_calloc(1, sizeof(*st));
+    if (!st) return NULL;
+    st->embed_cache = (float *)tv_calloc((size_t)3 * TV_ZAP_FW * TV_ZAP_C3, sizeof(float));
+    st->n_stacks = m->zap.n_stacks;
+    st->stacks = (tv_zap_stack_state *)tv_calloc((size_t)st->n_stacks, sizeof(tv_zap_stack_state));
+    if (!st->embed_cache || !st->stacks) {
+        tv_zap_stream_state_free(m, st);
+        return NULL;
+    }
+    int left_chunks = m->left / m->chunk;
+    int nf2 = 2 * TV_ZAP_FREQS;
+    for (int s = 0; s < st->n_stacks; s++) {
+        const tv_zap_stack *sk = &m->zap.stacks[s];
+        tv_zap_stack_state *ss = &st->stacks[s];
+        int chunk_s = m->chunk / sk->ds;
+        int left_s = left_chunks * chunk_s;
+        int max_neg = left_s + chunk_s - 1;
+        int max_pos = chunk_s - 1;
+        int n_lags = max_neg + max_pos + 1;
+        ss->left_s = left_s;
+        ss->chunk_s = chunk_s;
+        ss->max_neg = max_neg;
+        ss->n_lags = n_lags;
+        ss->n_layers = sk->n_layers;
+        ss->layers = (tv_zap_layer_state *)tv_calloc((size_t)sk->n_layers, sizeof(tv_zap_layer_state));
+        float *basis = angular_freq_basis(max_neg, max_pos);
+        if (!ss->layers || !basis) {
+            free(basis);
+            tv_zap_stream_state_free(m, st);
+            return NULL;
+        }
+        for (int l = 0; l < sk->n_layers; l++) {
+            const tv_zap_layer *ly = &sk->layers[l];
+            tv_zap_layer_state *ls = &ss->layers[l];
+            int qdim = ly->attn.heads * ly->attn.qd;
+            int vdim = ly->attn.heads * ly->attn.vd;
+            int hpd = ly->attn.heads * ly->attn.pd;
+            if (left_s > 0) {
+                ls->k_cache = (float *)tv_calloc((size_t)left_s * qdim, sizeof(float));
+                ls->v_cache = (float *)tv_calloc((size_t)left_s * vdim, sizeof(float));
+            }
+            ls->wm_cumsum = (float *)tv_calloc((size_t)vdim, sizeof(float));
+            ls->rwb = (float *)tv_malloc((size_t)hpd * n_lags * sizeof(float));
+            if ((left_s > 0 && (!ls->k_cache || !ls->v_cache)) || !ls->wm_cumsum || !ls->rwb) {
+                free(basis);
+                tv_zap_stream_state_free(m, st);
+                return NULL;
+            }
+            for (int r = 0; r < hpd; r++) {
+                const float *w = ly->attn.rel_w + (size_t)r * nf2;
+                float *dst = ls->rwb + (size_t)r * n_lags;
+                for (int lag = 0; lag < n_lags; lag++) {
+                    dst[lag] = zap_dot_f32(w, basis + (size_t)lag * nf2, nf2);
+                }
+            }
+            if (ly->has_conv && ly->conv.kernel > 1) {
+                ls->conv_cache = (float *)tv_calloc((size_t)(ly->conv.kernel - 1) * sk->dim, sizeof(float));
+                ls->conv_cumsum = (float *)tv_calloc((size_t)sk->dim, sizeof(float));
+                if (!ls->conv_cache || !ls->conv_cumsum) {
+                    free(basis);
+                    tv_zap_stream_state_free(m, st);
+                    return NULL;
+                }
+            }
+            ls->cseq_run = ly->norm.ballast_sum;
+        }
+        free(basis);
+    }
+    return st;
+}
+
+void tv_zap_stream_state_free(const tinyasr_models *m, tv_zap_stream_state *st) {
+    (void)m;
+    if (!st) return;
+    free(st->embed_cache);
+    if (st->stacks) {
+        for (int s = 0; s < st->n_stacks; s++) {
+            tv_zap_stack_state *ss = &st->stacks[s];
+            if (ss->layers) {
+                for (int l = 0; l < ss->n_layers; l++) {
+                    free(ss->layers[l].k_cache);
+                    free(ss->layers[l].v_cache);
+                    free(ss->layers[l].wm_cumsum);
+                    free(ss->layers[l].rwb);
+                    free(ss->layers[l].conv_cache);
+                    free(ss->layers[l].conv_cumsum);
+                }
+                free(ss->layers);
+            }
+        }
+        free(st->stacks);
+    }
+    free(st);
+}
+
+static int zap_embed_chunk(const tv_zap_embed *e, const float *feats, int win_t, float *embed_cache, tv_pool *pool,
+                           float **out, int *out_tc) {
+    int t0, f0, t1, f1, t2, f2;
+    float *x0 = conv3_swash(feats, win_t, TV_FBANK_BINS, 1, &e->c0, 1, 1, 1, 0, pool, &t0, &f0);
+    if (!x0) return 0;
+    float *x1 = conv3_swash(x0, t0, f0, 16, &e->c1, 2, 2, 0, 0, pool, &t1, &f1);
+    free(x0);
+    if (!x1) return 0;
+    float *c2 = conv3_swash(x1, t1, f1, 64, &e->c2, 1, 2, 0, 0, pool, &t2, &f2);
+    free(x1);
+    if (!c2 || t2 <= 3) {
+        free(c2);
+        return 0;
+    }
+    int tc = t2 - 3;
+    int row = TV_ZAP_FW * TV_ZAP_C3;
+    float *rows = (float *)tv_malloc((size_t)(t2 + 3) * row * sizeof(float));
+    memcpy(rows, embed_cache, (size_t)3 * row * sizeof(float));
+    memcpy(rows + (size_t)3 * row, c2, (size_t)t2 * row * sizeof(float));
+    free(c2);
+    memcpy(embed_cache, rows + (size_t)tc * row, (size_t)3 * row * sizeof(float));
+
+    float *y = (float *)tv_malloc((size_t)tc * row * sizeof(float));
+    for (int i = 0; i < tc; i++) {
+        float *yi = y + (size_t)i * row;
+        for (int f = 0; f < TV_ZAP_FW; f++) {
+            float *a = yi + f * TV_ZAP_C3;
+            memcpy(a, e->dw_b, (size_t)TV_ZAP_C3 * sizeof(float));
+            int f0s = 3 - f;
+            if (f0s < 0) f0s = 0;
+            int f1s = 7;
+            if (TV_ZAP_FW + 3 - f < f1s) f1s = TV_ZAP_FW + 3 - f;
+            for (int dt = 0; dt < 7; dt++) {
+                for (int df = f0s; df < f1s; df++) {
+                    int ff = f + df - 3;
+                    const float *w = e->dw_w + (size_t)(dt * 7 + df) * TV_ZAP_C3;
+                    const float *xv = rows + ((size_t)(i + dt) * TV_ZAP_FW + ff) * TV_ZAP_C3;
+                    zap_fmadd_vec(a, w, xv, TV_ZAP_C3);
+                }
+            }
+        }
+    }
+    int m_rows = tc * TV_ZAP_FW;
+    float *h = (float *)tv_malloc((size_t)m_rows * e->pw1.rows * sizeof(float));
+    float *z = (float *)tv_malloc((size_t)tc * row * sizeof(float));
+    tv_linear_apply(&e->pw1, y, m_rows, h, pool);
+    free(y);
+    tv_swash(h, (size_t)m_rows * e->pw1.rows);
+    tv_linear_apply(&e->pw2, h, m_rows, z, pool);
+    free(h);
+    add_inplace(z, rows + (size_t)3 * row, tc * row);
+    free(rows);
+
+    float *emb = (float *)tv_malloc((size_t)tc * e->out.rows * sizeof(float));
+    tv_linear_apply(&e->out, z, tc, emb, pool);
+    free(z);
+    for (int i = 0; i < tc * e->out.rows; i++) emb[i] *= 0.15f;
+    *out = emb;
+    *out_tc = tc;
+    return 1;
+}
+
+static void zap_attn_chunk(const tv_zap_attn *at, const float *x_qkp, const float *x_vg, int t, int dim,
+                           tv_zap_layer_state *ls, int left_s, int max_neg, int n_lags, tv_pool *pool, float *out) {
+    int h = at->heads, qd = at->qd, pd = at->pd, vd = at->vd;
+    int qdim = h * qd, vdim = h * vd;
+    int qkp_dim = 2 * qdim + h * pd;
+
+    float *xq = (float *)tv_malloc((size_t)t * dim * sizeof(float));
+    memcpy(xq, x_qkp, (size_t)t * dim * sizeof(float));
+    rms_norm_apply(&at->in_norm, xq, t, dim);
+    float *qkp = (float *)tv_malloc((size_t)t * qkp_dim * sizeof(float));
+    tv_linear_apply(&at->qkp_in_proj, xq, t, qkp, pool);
+    free(xq);
+
+    float *vg = (float *)tv_malloc((size_t)t * 3 * vdim * sizeof(float));
+    tv_linear_apply(&at->vg_in_proj, x_vg, t, vg, pool);
+    float *v_new = (float *)tv_malloc((size_t)t * vdim * sizeof(float));
+    float *g_out = (float *)tv_malloc((size_t)t * vdim * sizeof(float));
+    for (int i = 0; i < t; i++) {
+        const float *src = vg + (size_t)i * 3 * vdim;
+        float *v = v_new + (size_t)i * vdim;
+        float *go = g_out + (size_t)i * vdim;
+        for (int c = 0; c < vdim; c++) {
+            float gin = tv_sigmoid(src[vdim + c]);
+            v[c] = src[c] * gin;
+            go[c] = tv_sigmoid(src[2 * vdim + c]);
+        }
+    }
+    free(vg);
+
+    float *wm = (float *)tv_malloc((size_t)t * vdim * sizeof(float));
+    for (int i = 0; i < t; i++) {
+        ls->wm_count++;
+        float inv_n = 1.0f / (float)ls->wm_count;
+        const float *vi = v_new + (size_t)i * vdim;
+        float *wmi = wm + (size_t)i * vdim;
+        for (int c = 0; c < vdim; c++) {
+            ls->wm_cumsum[c] += vi[c];
+            wmi[c] = ls->wm_cumsum[c] * inv_n * at->wm_w[c];
+        }
+    }
+
+    int clen = ls->cache_len;
+    int k_base = left_s - clen;
+    int span = clen + t;
+    float k_scale = 1.0f / sqrtf((float)qd);
+    float *out_v = (float *)tv_calloc((size_t)t * vdim, sizeof(float));
+    float *srow = (float *)tv_malloc((size_t)span * sizeof(float));
+    float *q_scaled = (float *)tv_malloc((size_t)qd * sizeof(float));
+    for (int hi = 0; hi < h; hi++) {
+        const float *rwb_h = ls->rwb + (size_t)hi * pd * n_lags;
+        int q_off = hi * qd;
+        int k_off = qdim + hi * qd;
+        int p_off = 2 * qdim + hi * pd;
+        int v_off = hi * vd;
+        for (int i = 0; i < t; i++) {
+            const float *qrow = qkp + (size_t)i * qkp_dim;
+            for (int c = 0; c < qd; c++) q_scaled[c] = qrow[q_off + c] * k_scale;
+            for (int j = 0; j < clen; j++) {
+                srow[j] = zap_dot_f32(q_scaled, ls->k_cache + (size_t)(k_base + j) * qdim + q_off, qd);
+            }
+            for (int j = 0; j < t; j++) {
+                srow[clen + j] = zap_dot_f32(q_scaled, qkp + (size_t)j * qkp_dim + k_off, qd);
+            }
+            const float *prow = qrow + p_off;
+            int lag0 = max_neg - clen - i;
+            for (int c = 0; c < pd; c++) {
+                zap_axpy_f32(srow, prow[c], rwb_h + (size_t)c * n_lags + lag0, span);
+            }
+            tv_softmax_inplace(srow, (size_t)span);
+            float *dst = out_v + (size_t)i * vdim + v_off;
+            for (int j = 0; j < clen; j++) {
+                zap_axpy_f32(dst, srow[j], ls->v_cache + (size_t)(k_base + j) * vdim + v_off, vd);
+            }
+            for (int j = 0; j < t; j++) {
+                zap_axpy_f32(dst, srow[clen + j], v_new + (size_t)j * vdim + v_off, vd);
+            }
+        }
+    }
+    free(q_scaled);
+    free(srow);
+
+    /* Shift K/V cache left by t and append current chunk's K/V */
+    if (left_s > 0) {
+        if (t < left_s) {
+            int keep = left_s - t;
+            memmove(ls->k_cache, ls->k_cache + (size_t)t * qdim, (size_t)keep * qdim * sizeof(float));
+            memmove(ls->v_cache, ls->v_cache + (size_t)t * vdim, (size_t)keep * vdim * sizeof(float));
+            for (int j = 0; j < t; j++) {
+                memcpy(ls->k_cache + (size_t)(keep + j) * qdim, qkp + (size_t)j * qkp_dim + qdim,
+                       (size_t)qdim * sizeof(float));
+            }
+            memcpy(ls->v_cache + (size_t)keep * vdim, v_new, (size_t)t * vdim * sizeof(float));
+        } else {
+            int off = t - left_s;
+            for (int j = 0; j < left_s; j++) {
+                memcpy(ls->k_cache + (size_t)j * qdim, qkp + (size_t)(off + j) * qkp_dim + qdim,
+                       (size_t)qdim * sizeof(float));
+            }
+            memcpy(ls->v_cache, v_new + (size_t)off * vdim, (size_t)left_s * vdim * sizeof(float));
+        }
+        ls->cache_len += t;
+        if (ls->cache_len > left_s) ls->cache_len = left_s;
+    }
+
+    for (int i = 0; i < t * vdim; i++) out_v[i] = (out_v[i] + wm[i]) * g_out[i];
+    tv_linear_apply(&at->out_proj, out_v, t, out, pool);
+
+    free(qkp);
+    free(v_new);
+    free(g_out);
+    free(wm);
+    free(out_v);
+}
+
+static void zap_conv_chunk(const tv_zap_conv *cv, const float *x, int t, tv_zap_layer_state *ls, tv_pool *pool,
+                           float *out) {
+    int d = cv->dim, k = cv->kernel, left = k - 1;
+    float *xs = (float *)tv_malloc((size_t)t * d * sizeof(float));
+    for (int i = 0; i < t * d; i++) xs[i] = x[i] * 3.0f;
+    float *xy = (float *)tv_malloc((size_t)t * 2 * d * sizeof(float));
+    tv_linear_apply(&cv->in_proj, xs, t, xy, pool);
+    free(xs);
+    float *x_ext = (float *)tv_malloc((size_t)(left + t) * d * sizeof(float));
+    float *y_gate = (float *)tv_malloc((size_t)t * d * sizeof(float));
+    if (left > 0) memcpy(x_ext, ls->conv_cache, (size_t)left * d * sizeof(float));
+    for (int i = 0; i < t; i++) {
+        memcpy(x_ext + (size_t)(left + i) * d, xy + (size_t)i * 2 * d, (size_t)d * sizeof(float));
+        memcpy(y_gate + (size_t)i * d, xy + (size_t)i * 2 * d + d, (size_t)d * sizeof(float));
+    }
+    free(xy);
+    tv_sigmoid_inplace(y_gate, (size_t)t * d);
+    float *h = (float *)tv_malloc((size_t)t * d * sizeof(float));
+    for (int i = 0; i < t; i++) {
+        const float *cur = x_ext + (size_t)(left + i) * d;
+        ls->conv_count++;
+        add_inplace(ls->conv_cumsum, cur, d);
+        float inv_n = 1.0f / (float)ls->conv_count;
+        float *dst = h + (size_t)i * d;
+        memset(dst, 0, (size_t)d * sizeof(float));
+        for (int j = 0; j < k; j++) {
+            zap_fmadd_vec(dst, cv->dw_w + (size_t)j * d, x_ext + (size_t)(i + j) * d, d);
+        }
+        const float *yg = y_gate + (size_t)i * d;
+        for (int c = 0; c < d; c++) dst[c] = (dst[c] + ls->conv_cumsum[c] * inv_n * cv->wm_w[c]) * yg[c];
+    }
+    if (left > 0) memcpy(ls->conv_cache, x_ext + (size_t)t * d, (size_t)left * d * sizeof(float));
+    free(x_ext);
+    free(y_gate);
+    tv_silu(h, (size_t)t * d);
+    tv_linear_apply(&cv->out_proj, h, t, out, pool);
+    free(h);
+}
+
+static void cseq_norm_chunk(const tv_cseq_norm *n, float *x, int rows, int d, tv_zap_layer_state *ls) {
+    float inv_d = 1.0f / (float)d;
+    float run = ls->cseq_run;
+    int count = ls->cseq_count;
+    for (int t = 0; t < rows; t++) {
+        float *row = x + (size_t)t * d;
+        float s = zap_dot_f32(row, row, d);
+        run += s * inv_d;
+        count++;
+        float len = n->ballast_frames + (float)count;
+        float mult = n->scale * sqrtf(len / (run > 1e-12f ? run : 1e-12f)) + n->offset;
+        for (int c = 0; c < d; c++) {
+            float v = row[c] * mult;
+            if (v > 5.0f) v = 5.0f;
+            if (v < -5.0f) v = -5.0f;
+            row[c] = v;
+        }
+    }
+    ls->cseq_run = run;
+    ls->cseq_count = count;
+}
+
+float *tv_zap_encode_chunk(const tinyasr_models *m, const float *feats, int win_t, int lang, tv_zap_stream_state *st,
+                           int *out_te) {
+    *out_te = 0;
+    if (!m || !m->is_zap || !st || win_t < 15) return NULL;
+    float *e = NULL;
+    int tc = 0;
+    if (!zap_embed_chunk(&m->zap.embed, feats, win_t, st->embed_cache, m->pool, &e, &tc) || tc <= 0) {
+        free(e);
+        return NULL;
+    }
+    int d0 = m->zap.d0;
+    const float *lv = m->lang_vec[lang];
+    for (int i = 0; i < tc; i++) add_inplace(e + (size_t)i * d0, lv, d0);
+
+    for (int s = 0; s < m->zap.n_stacks; s++) {
+        const tv_zap_stack *sk = &m->zap.stacks[s];
+        tv_zap_stack_state *ss = &st->stacks[s];
+        int t = tc / sk->ds;
+        int full_dim = d0 * sk->ds;
+        int dim = sk->dim;
+        float *src = (float *)tv_malloc((size_t)t * dim * sizeof(float));
+        tv_linear_apply(&sk->proj, e, t, src, m->pool);
+        float *bypass = (float *)tv_malloc((size_t)t * dim * sizeof(float));
+        float r0 = sk->residual_scales[0];
+        for (int i = 0; i < t * dim; i++) {
+            bypass[i] = r0 * src[i];
+            src[i] *= sk->input_scale;
+        }
+        float *orig = (float *)tv_malloc((size_t)t * dim * sizeof(float));
+        float *tmp = (float *)tv_malloc((size_t)t * dim * sizeof(float));
+        for (int l = 0; l < sk->n_layers; l++) {
+            const tv_zap_layer *ly = &sk->layers[l];
+            tv_zap_layer_state *ls = &ss->layers[l];
+            memcpy(orig, src, (size_t)t * dim * sizeof(float));
+            zap_ffn_forward(&ly->ff1, src, t, m->pool, tmp);
+            add_inplace(src, tmp, t * dim);
+            zap_attn_chunk(&ly->attn, orig, src, t, dim, ls, ss->left_s, ss->max_neg, ss->n_lags, m->pool, tmp);
+            add_inplace(src, tmp, t * dim);
+            if (ly->has_conv) {
+                zap_conv_chunk(&ly->conv, src, t, ls, m->pool, tmp);
+                add_inplace(src, tmp, t * dim);
+                zap_ffn_forward(&ly->ff2, src, t, m->pool, tmp);
+                add_inplace(src, tmp, t * dim);
+            }
+            for (int i = 0; i < t * dim; i++) src[i] = orig[i] + 0.25f * (src[i] - orig[i]);
+            cseq_norm_chunk(&ly->norm, src, t, dim, ls);
+            float rl = sk->residual_scales[l + 1];
+            for (int i = 0; i < t * dim; i++) bypass[i] += rl * src[i];
+        }
+        free(orig);
+        free(tmp);
+        free(src);
+        float *delta = (float *)tv_malloc((size_t)t * full_dim * sizeof(float));
+        tv_linear_apply(&sk->proj_t, bypass, t, delta, m->pool);
+        free(bypass);
+        add_inplace(e, delta, t * full_dim);
+        free(delta);
+    }
+    int t_out = tc / m->zap.out_ds;
+    rms_norm_apply(&m->zap.out_norm, e, t_out, m->zap.enc_dim);
+    *out_te = t_out;
+    return e;
+}
