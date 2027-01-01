@@ -105,6 +105,41 @@
             android:layout_height="@dimen/touch"
             android:contentDescription="@string/language" />
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_m"
+            android:text="@string/device_power_title"
+            android:textAppearance="?attr/textAppearanceTitleMedium" />
+
+        <TextView
+            android:id="@+id/device_summary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_s"
+            android:textSize="14sp" />
+
+        <Spinner
+            android:id="@+id/power_spinner"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/touch"
+            android:contentDescription="@string/power_mode" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_battery"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/touch"
+            android:layout_marginTop="@dimen/space_s"
+            android:text="@string/battery_settings" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/toggle_smart_format"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/touch"
+            android:text="@string/smart_formatting"
+            android:textSize="@dimen/type_body" />
+
         <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/toggle_overlay"
             android:layout_width="match_parent"

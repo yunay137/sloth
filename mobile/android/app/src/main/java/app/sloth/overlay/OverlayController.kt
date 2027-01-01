@@ -10,6 +10,7 @@ import android.view.WindowManager
 import android.widget.ImageView
 import app.sloth.R
 import app.sloth.SlothPrefs
+import app.sloth.device.DeviceProfile
 
 class OverlayController(
     private val service: AccessibilityService
@@ -53,6 +54,7 @@ class OverlayController(
 
     fun showCreature(bounds: Rect) {
         if (!prefs.creatureEnabled) return
+        if (!DeviceProfile.resolve(service, prefs.powerPreference).enableCreatureAnimation) return
         if (creature == null) {
             val view = PixelCreatureView(service)
             val size = (48 * service.resources.displayMetrics.density).toInt()

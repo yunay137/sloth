@@ -16,6 +16,10 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import app.sloth.a11y.SlothAccessibilityService
+import app.sloth.device.BatteryOptimizationHelper
+import app.sloth.device.DeviceProfile
+import app.sloth.device.PowerPreference
+import app.sloth.device.PowerStateMonitor
 import app.sloth.dictation.DictationController
 import app.sloth.dictation.FieldComposer
 import app.sloth.dictation.FieldSnapshot
@@ -28,12 +32,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: SlothPrefs
     private lateinit var store: LanguagePackStore
     private lateinit var status: TextView
+    private lateinit var deviceSummary: TextView
     private lateinit var packList: TextView
     private lateinit var langSpinner: Spinner
+    private lateinit var powerSpinner: Spinner
     private lateinit var testBox: EditText
     private lateinit var dictate: MaterialButton
     private var testController: DictationController? = null
     private var testSnapshot: FieldSnapshot? = null
+    private var uiPowerMonitor: PowerStateMonitor? = null
 
     private val pickPack =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -54,8 +61,10 @@ class MainActivity : AppCompatActivity() {
         prefs = SlothPrefs(this)
         store = LanguagePackStore(this)
         status = findViewById(R.id.status)
+        deviceSummary = findViewById(R.id.device_summary)
         packList = findViewById(R.id.pack_list)
         langSpinner = findViewById(R.id.lang_spinner)
+        powerSpinner = findViewById(R.id.power_spinner)
         testBox = findViewById(R.id.test_box)
         dictate = findViewById(R.id.btn_dictate)
 
@@ -81,15 +90,93 @@ class MainActivity : AppCompatActivity() {
             isChecked = prefs.creatureEnabled
             setOnCheckedChangeListener { _, checked -> prefs.creatureEnabled = checked }
         }
+        findViewById<MaterialSwitch>(R.id.toggle_smart_format).apply {
+            isChecked = prefs.smartFormattingEnabled
+            setOnCheckedChangeListener { _, checked -> prefs.smartFormattingEnabled = checked }
+        }
+        findViewById<MaterialButton>(R.id.btn_battery).setOnClickListener {
+            showBatteryOptimizationDialog()
+        }
         findViewById<MaterialButton>(R.id.btn_notes).setOnClickListener { pickNotesApp() }
 
+        setupPowerSpinner()
         refreshStatus()
         refreshPacks()
+        refreshDeviceSummary()
     }
 
     override fun onResume() {
         super.onResume()
         refreshStatus()
+        refreshDeviceSummary()
+        uiPowerMonitor =
+            PowerStateMonitor(this) {
+                runOnUiThread { refreshDeviceSummary() }
+            }.also { it.start() }
+    }
+
+    override fun onPause() {
+        uiPowerMonitor?.stop()
+        uiPowerMonitor = null
+        super.onPause()
+    }
+
+    private fun setupPowerSpinner() {
+        val options =
+            listOf(
+                PowerPreference.AUTO to getString(R.string.power_auto),
+                PowerPreference.ACCURACY to getString(R.string.power_accuracy),
+                PowerPreference.BATTERY_SAVER to getString(R.string.power_battery_saver)
+            )
+        powerSpinner.adapter =
+            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, options.map { it.second })
+        val currentIdx = options.indexOfFirst { it.first == prefs.powerPreference }.coerceAtLeast(0)
+        powerSpinner.setSelection(currentIdx)
+        powerSpinner.onItemSelectedListener =
+            object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    parent: android.widget.AdapterView<*>?,
+                    view: android.view.View?,
+                    position: Int,
+                    id: Long
+                ) {
+                    prefs.powerPreference = options[position].first
+                    refreshDeviceSummary()
+                }
+
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            }
+    }
+
+    private fun refreshDeviceSummary() {
+        val caps = DeviceProfile.probeCapabilities(this)
+        val config = DeviceProfile.resolve(this, prefs.powerPreference)
+        val batt = BatteryOptimizationHelper.inspect(this)
+        val hopLabel = if (config.instantHopMs > 0) "${config.instantHopMs} ms live" else "chunk mode"
+        deviceSummary.text =
+            buildString {
+                append("${caps.socModel} (${caps.cpuCores} cores, ${caps.simdSummary()})\n")
+                append("Profile: ${config.reason} — ${config.threads}T, beam ${config.beam}, $hopLabel\n")
+                append("Battery: ${batt.summary()}")
+            }
+    }
+
+    private fun showBatteryOptimizationDialog() {
+        val status = BatteryOptimizationHelper.inspect(this)
+        val msg =
+            buildString {
+                append("Status: ${status.summary()}\n\n")
+                append("${status.oemFamily.displayName}:\n")
+                append(status.oemFamily.guidance)
+            }
+        android.app.AlertDialog
+            .Builder(this)
+            .setTitle(R.string.battery_settings)
+            .setMessage(msg)
+            .setPositiveButton(R.string.open_battery_settings) { _, _ ->
+                BatteryOptimizationHelper.openBatterySettings(this)
+            }.setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun requestMic() {
@@ -184,16 +271,23 @@ class MainActivity : AppCompatActivity() {
         val text = testBox.text?.toString().orEmpty()
         val start = testBox.selectionStart.coerceAtLeast(0)
         val end = testBox.selectionEnd.coerceAtLeast(0)
-        testSnapshot = FieldSnapshot(text.substring(0, minOf(start, end)), text.substring(maxOf(start, end)))
+        val snap = FieldSnapshot(text.substring(0, minOf(start, end)), text.substring(maxOf(start, end)))
+        testSnapshot = snap
         val controller =
             DictationController(
                 context = this,
                 onVisibleText = { dictated, _ -> applyDictation(dictated) },
                 onError = { toast(it) },
-                onStopped = { dictated -> applyDictation(dictated) }
+                onStopped = { dictated ->
+                    applyDictation(dictated)
+                    status.text = getString(R.string.done)
+                    dictate.text = getString(R.string.dictate)
+                    testController = null
+                },
+                onProfileChanged = { refreshDeviceSummary() }
             )
         testController = controller
-        if (controller.start()) {
+        if (controller.start(contextHint = snap.prefix)) {
             status.text = getString(R.string.listening)
             dictate.text = getString(R.string.stop)
         } else {
@@ -228,6 +322,7 @@ class MainActivity : AppCompatActivity() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     override fun onDestroy() {
+        uiPowerMonitor?.stop()
         testController?.release()
         super.onDestroy()
     }

@@ -1,9 +1,16 @@
 package dev.tinyvoice
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import java.nio.ByteBuffer
@@ -14,9 +21,11 @@ import kotlin.concurrent.thread
  * Lightweight Android hands-free live voice-to-type wrapper around libtinyvoice.so.
  * Features:
  *   - Zero-copy direct ByteBuffer PCM16 path with native NEON s16->f32 conversion
- *   - Sub-chunk speculative lookahead (avg <= 5 ms compute per 80 ms hop on SM8850)
- *   - Auto-commit on silence pauses (no Stop button required!)
- *   - Live per-hop compute latency callback
+ *   - Processor-adaptive & battery-aware power modes (zero worker spin-wait in battery saver)
+ *   - Mid-session power/thermal downgrade without dropping audio
+ *   - Hardware NoiseSuppressor + AutomaticGainControl when available
+ *   - Automatic silence auto-stop to prevent battery drain if the mic is left open
+ *   - Auto-commit on silence pauses & bounded max utterance length
  */
 class TinyVoiceTranscriber(
     private val modelPath: String,
@@ -26,27 +35,53 @@ class TinyVoiceTranscriber(
     private val vadSkip: Boolean = true,
     private val autoCommit: Boolean = true,
     private val lowCpu: Boolean = false,
+    private val powerMode: Int = POWER_BALANCED,
+    private val vadAggressiveness: Int = 1,
+    private val maxUtteranceMs: Int = 20_000,
+    private val silenceAutoStopMs: Long = 0L,
+    private val useAudioEffects: Boolean = true,
+    private val contextHint: String? = null,
+    private val appContext: Context? = null,
     private val onError: ((String) -> Unit)? = null,
     private val onLatency: ((hopMs: Double) -> Unit)? = null,
+    private val onAutoStopped: (() -> Unit)? = null,
     private val onTextUpdate: (text: String, isFinal: Boolean) -> Unit
 ) {
     private var modelHandle: Long = 0L
     @Volatile private var recording = false
+    @Volatile private var currentPowerMode = powerMode
+    @Volatile private var currentInstantHopMs = if (lowCpu) 0 else instantHopMs.coerceAtLeast(0)
+    @Volatile private var currentVadAggressiveness = vadAggressiveness.coerceIn(0, 2)
+    @Volatile private var profileDirty = false
     private var captureThread: Thread? = null
 
     companion object {
         init { System.loadLibrary("tinyvoice") }
         const val SAMPLE_RATE = 16000
+        const val POWER_PERFORMANCE = 0
+        const val POWER_BALANCED = 1
+        const val POWER_BATTERY_SAVER = 2
     }
 
     external fun nativeApiVersion(): Int
     external fun nativeBackendName(): String
     external fun nativeLoad(modelPath: String, threads: Int): Long
     external fun nativeFree(handle: Long)
+    external fun nativeSetThreads(handle: Long, threads: Int)
+    external fun nativeSetPowerMode(handle: Long, mode: Int)
     external fun nativeSessionNew(handle: Long, lang: String, beam: Int, lowCpu: Boolean): Long
     external fun nativeSessionSetInstant(session: Long, hopMs: Int)
     external fun nativeSessionSetVadSkip(session: Long, enabled: Boolean)
     external fun nativeSessionSetAutoCommit(session: Long, enabled: Boolean)
+    external fun nativeSessionSetMaxUtteranceMs(session: Long, maxMs: Int)
+    external fun nativeSessionSetVadAggressiveness(session: Long, level: Int)
+    external fun nativeSessionSetContext(
+        session: Long,
+        title: String?,
+        description: String?,
+        caption: String?,
+        score: Float
+    )
     external fun nativeSessionPush(session: Long, pcm: FloatArray, count: Int): String?
     external fun nativeSessionPushPcm16Direct(session: Long, directBuf: ByteBuffer, sampleCount: Int): String?
     external fun nativeSessionFinish(session: Long): String?
@@ -55,18 +90,42 @@ class TinyVoiceTranscriber(
     fun backendName(): String = nativeBackendName()
     fun isRunning(): Boolean = recording
 
+    /**
+     * Dynamically adapts power mode, speculative hop rate, and VAD aggressiveness during an active
+     * session (e.g. when Android Battery Saver turns on or the phone starts throttling thermally).
+     * Applied synchronously on the capture thread to avoid cross-thread session lifetime races.
+     */
+    fun updatePowerProfile(newPowerMode: Int, newInstantHopMs: Int, newVadAggressiveness: Int) {
+        currentPowerMode = newPowerMode.coerceIn(POWER_PERFORMANCE, POWER_BATTERY_SAVER)
+        currentInstantHopMs = newInstantHopMs.coerceAtLeast(0)
+        currentVadAggressiveness = newVadAggressiveness.coerceIn(0, 2)
+        profileDirty = true
+    }
+
     fun start(bigCores: Int = 2): Boolean {
         if (recording) return true
+        val threads = bigCores.coerceAtLeast(1)
         if (modelHandle == 0L) {
-            modelHandle = nativeLoad(modelPath, bigCores.coerceAtLeast(1))
+            modelHandle = nativeLoad(modelPath, threads)
             if (modelHandle == 0L) {
                 onError?.invoke("Failed to load model: $modelPath")
                 return false
             }
+        } else {
+            nativeSetThreads(modelHandle, threads)
         }
+        nativeSetPowerMode(modelHandle, currentPowerMode)
         recording = true
-        captureThread = thread(start = true, priority = Thread.MAX_PRIORITY, name = "TinyVoiceASR") {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        val threadPriority =
+            if (currentPowerMode == POWER_BATTERY_SAVER) Thread.NORM_PRIORITY else Thread.MAX_PRIORITY
+        captureThread = thread(start = true, priority = threadPriority, name = "TinyVoiceASR") {
+            val osPriority =
+                if (currentPowerMode == POWER_BATTERY_SAVER) {
+                    Process.THREAD_PRIORITY_AUDIO
+                } else {
+                    Process.THREAD_PRIORITY_URGENT_AUDIO
+                }
+            Process.setThreadPriority(osPriority)
             runCaptureLoop()
         }
         return true
@@ -98,9 +157,47 @@ class TinyVoiceTranscriber(
         if (captureThread === worker) captureThread = null
     }
 
+    private fun requestAudioFocus(): Pair<AudioManager, AudioFocusRequest?>? {
+        val ctx = appContext ?: return null
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+        return try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                val attrs =
+                    AudioAttributes
+                        .Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                val req =
+                    AudioFocusRequest
+                        .Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                        .setAudioAttributes(attrs)
+                        .setWillPauseWhenDucked(false)
+                        .build()
+                am.requestAudioFocus(req)
+                am to req
+            } else {
+                am to null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun abandonAudioFocus(focus: Pair<AudioManager, AudioFocusRequest?>?) {
+        if (focus == null) return
+        try {
+            if (Build.VERSION.SDK_INT >= 26 && focus.second != null) {
+                focus.first.abandonAudioFocusRequest(focus.second!!)
+            }
+        } catch (_: Exception) {
+            // Best-effort cleanup.
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun runCaptureLoop() {
-        val hopMs = if (lowCpu || instantHopMs <= 0) 320 else instantHopMs.coerceIn(40, 320)
+        val hopMs = if (lowCpu || currentInstantHopMs <= 0) 320 else currentInstantHopMs.coerceIn(40, 320)
         val chunkSamples = (SAMPLE_RATE * hopMs) / 1000
         val chunkBytes = chunkSamples * 2
         val minBuf = AudioRecord.getMinBufferSize(
@@ -123,32 +220,74 @@ class TinyVoiceTranscriber(
             return
         }
 
+        var noiseSuppressor: NoiseSuppressor? = null
+        var agc: AutomaticGainControl? = null
+        if (useAudioEffects) {
+            val sessionId = recorder.audioSessionId
+            if (NoiseSuppressor.isAvailable()) {
+                noiseSuppressor = runCatching {
+                    NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                }.getOrNull()
+            }
+            if (AutomaticGainControl.isAvailable()) {
+                agc = runCatching {
+                    AutomaticGainControl.create(sessionId)?.apply { enabled = true }
+                }.getOrNull()
+            }
+        }
+
         val session = nativeSessionNew(modelHandle, lang, beam.coerceAtLeast(1), lowCpu)
         if (session == 0L) {
+            runCatching { noiseSuppressor?.release() }
+            runCatching { agc?.release() }
             recorder.release()
             onError?.invoke("Failed to create TinyVoice session for lang=$lang")
             recording = false
             return
         }
-        nativeSessionSetInstant(session, if (lowCpu) 0 else instantHopMs.coerceAtLeast(0))
+        nativeSessionSetInstant(session, currentInstantHopMs)
         nativeSessionSetVadSkip(session, vadSkip)
         nativeSessionSetAutoCommit(session, autoCommit)
+        nativeSessionSetMaxUtteranceMs(session, maxUtteranceMs.coerceAtLeast(0))
+        nativeSessionSetVadAggressiveness(session, currentVadAggressiveness)
+        profileDirty = false
+        if (!contextHint.isNullOrBlank()) {
+            nativeSessionSetContext(session, null, null, contextHint, 1.0f)
+        }
 
+        val audioFocus = requestAudioFocus()
         val directBuf = ByteBuffer.allocateDirect(chunkBytes).order(ByteOrder.LITTLE_ENDIAN)
+        var lastActivityMs = SystemClock.elapsedRealtime()
+        var autoStopped = false
+
         recorder.startRecording()
         try {
             while (recording) {
+                if (profileDirty) {
+                    profileDirty = false
+                    nativeSetPowerMode(modelHandle, currentPowerMode)
+                    nativeSessionSetInstant(session, currentInstantHopMs)
+                    nativeSessionSetVadAggressiveness(session, currentVadAggressiveness)
+                }
                 directBuf.clear()
                 val bytesRead = recorder.read(directBuf, chunkBytes, AudioRecord.READ_BLOCKING)
                 val samples = bytesRead / 2
                 if (samples > 0) {
                     val t0 = SystemClock.elapsedRealtimeNanos()
                     val ev = nativeSessionPushPcm16Direct(session, directBuf, samples)
-                    val hopMs = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
+                    val elapsedMs = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
                     if (!ev.isNullOrEmpty() && ev != "[]") {
-                        onLatency?.invoke(hopMs)
+                        lastActivityMs = SystemClock.elapsedRealtime()
+                        onLatency?.invoke(elapsedMs)
                         val isCommit = ev.contains("\"type\":\"commit\"")
                         onTextUpdate(ev, isCommit)
+                    } else if (silenceAutoStopMs > 0L) {
+                        val idleMs = SystemClock.elapsedRealtime() - lastActivityMs
+                        if (idleMs >= silenceAutoStopMs) {
+                            autoStopped = true
+                            recording = false
+                            break
+                        }
                     }
                 }
             }
@@ -156,9 +295,15 @@ class TinyVoiceTranscriber(
             if (!fin.isNullOrEmpty() && fin != "[]") onTextUpdate(fin, true)
         } finally {
             try { recorder.stop() } catch (_: IllegalStateException) {}
+            runCatching { noiseSuppressor?.release() }
+            runCatching { agc?.release() }
             recorder.release()
+            abandonAudioFocus(audioFocus)
             nativeSessionFree(session)
             recording = false
+            if (autoStopped) {
+                onAutoStopped?.invoke()
+            }
         }
     }
 }
