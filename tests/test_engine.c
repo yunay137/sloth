@@ -79,6 +79,10 @@ static float *load_wav(const char *path, size_t *n_out, uint32_t *sr_out) {
     size_t bpsamp = bps / 8;
     size_t n = data_len / (bpsamp * ch);
     float *pcm = (float *)malloc((n ? n : 1) * sizeof(float));
+    if (!pcm) {
+        free(buf);
+        return NULL;
+    }
     for (size_t i = 0; i < n; i++) {
         float acc = 0;
         for (uint16_t c = 0; c < ch; c++) {
@@ -97,6 +101,7 @@ static float *load_wav(const char *path, size_t *n_out, uint32_t *sr_out) {
 }
 
 static void json_text(const char *json, char *out, size_t cap) {
+    if (!out || cap == 0) return;
     out[0] = 0;
     if (!json) return;
     const char *p = json;
@@ -182,6 +187,10 @@ static char *stream_decode(tinyasr_models *m, const char *lang, const float *pcm
     }
     const char *fin = tinyasr_session_finish(s);
     char *out = (char *)calloc(8192, 1);
+    if (!out) {
+        tinyasr_session_free(s);
+        return NULL;
+    }
     json_text(fin, out, 8192);
     tinyasr_session_free(s);
     return out;
@@ -374,6 +383,8 @@ int main(void) {
 
         if (pcm && n > 0) {
             float *clip = (float *)malloc(n * sizeof(float));
+            CHECK(clip != NULL, "clip buffer allocated");
+            if (!clip) return 1;
             for (size_t i = 0; i < n; i++) {
                 float v = pcm[i] * 8.0f;
                 if (v > 1.0f) v = 1.0f;

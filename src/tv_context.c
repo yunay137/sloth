@@ -174,6 +174,7 @@ static int encode_word_ix(const tv_piece_index *ix, const char *word, uint32_t *
 
 static int encode_phrase(const tv_piece_index *ix, const char *phrase, uint32_t *out, int cap) {
     int n = 0;
+    if (!phrase) return 0;
     const char *p = phrase;
     while (*p) {
         while (*p && isspace((unsigned char)*p)) p++;
@@ -347,9 +348,9 @@ tv_ctx_graph *tv_ctx_from_sources(const tinyasr_models *m, int lang, const char 
         }
         /* lowercase ASCII variant */
         char low[96];
-        size_t plen = phrases[i] ? strlen(phrases[i]) : 0;
+        size_t plen = strlen(phrases[i]);
         if (plen >= sizeof(low)) plen = sizeof(low) - 1;
-        if (phrases[i]) memcpy(low, phrases[i], plen);
+        memcpy(low, phrases[i], plen);
         low[plen] = 0;
         for (char *q = low; *q; q++)
             if (*q >= 'A' && *q <= 'Z') *q = (char)(*q - 'A' + 'a');
