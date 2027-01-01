@@ -4,9 +4,13 @@
 *.dylib
 *.dll
 /tinyvoice
+/tinyvoice.exe
 blood_tinyvoice_bin
 test_kernels
+test_kernels.exe
 test_device_power
+test_device_power.exe
+*.exe
 *.tzf
 *.tzf.gz
 *.wav
