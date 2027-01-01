@@ -40,7 +40,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch Zapformer pack and speech clip
+        run: |
+          mkdir -p models
+          curl -fsSL --retry 3 --retry-delay 2 -o models/bn.tzf.gz \
+            https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/bn.tzf.gz
+          gzip -dk models/bn.tzf.gz
+          echo "4ffebaba81f6b29ea4a17e36c7027469b582ef53bd813c640176db3418bb8d04  models/bn.tzf" | sha256sum -c
+          ./scripts/fetch_testdata.sh
+          test -f "${TINYVOICE_CACHE:-$HOME/.cache/tinyvoice}/jfk.wav"
       - name: ASan/UBSan unit tests
+        env:
+          SLOTH_REQUIRE_ZAP_TEST: "1"
         run: make asan CC=gcc
 
   lint:
