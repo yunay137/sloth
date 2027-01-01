@@ -17,3 +17,5 @@ blood_tinyvoice/.blood/
 **/build/
 **/local.properties
 *.apk
+.cache/
+compile_commands.json

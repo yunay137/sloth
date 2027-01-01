@@ -1,0 +1,14 @@
+Checks: >
+  -*,
+  clang-analyzer-unix.Malloc,
+  clang-analyzer-unix.MallocSizeof,
+  clang-analyzer-unix.cstring.NullArg,
+  clang-analyzer-core.NullDereference,
+  bugprone-suspicious-realloc-usage,
+  bugprone-sizeof-expression,
+  bugprone-macro-parentheses
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*'
+FormatStyle: file
+CheckOptions:
+  bugprone-suspicious-realloc-usage.WarnOnSizeOfPointer: true

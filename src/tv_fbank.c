@@ -4,9 +4,7 @@
 #define M_PI 3.14159265358979323846
 #endif
 
-static double mel_scale(double f) {
-    return 1127.0 * log(1.0 + f / 700.0);
-}
+static double mel_scale(double f) { return 1127.0 * log(1.0 + f / 700.0); }
 
 void tv_fbank_init(tv_fbank *fb) {
     memset(fb, 0, sizeof(*fb));
@@ -33,7 +31,7 @@ void tv_fbank_init(tv_fbank *fb) {
         fb->mel_first[b] = first < 0 ? 0 : first;
         fb->mel_len[b] = count;
         fb->mel_w[b] = (float *)tv_malloc((size_t)count * sizeof(float));
-        if (count > 0) memcpy(fb->mel_w[b], tmp, (size_t)count * sizeof(float));
+        if (fb->mel_w[b] && count > 0) memcpy(fb->mel_w[b], tmp, (size_t)count * sizeof(float));
     }
     for (int k = 0; k < TV_FBANK_FFT / 2; k++) {
         double a = -2.0 * M_PI * (double)k / (double)TV_FBANK_FFT;
@@ -50,9 +48,7 @@ void tv_fbank_free(tv_fbank *fb) {
     }
 }
 
-size_t tv_fbank_num_frames(size_t n_samples) {
-    return (n_samples + TV_FBANK_SHIFT / 2) / TV_FBANK_SHIFT;
-}
+size_t tv_fbank_num_frames(size_t n_samples) { return (n_samples + TV_FBANK_SHIFT / 2) / TV_FBANK_SHIFT; }
 
 size_t tv_fbank_num_ready(size_t n_samples) {
     if (n_samples < 280) return 0;
@@ -70,8 +66,12 @@ static void fft_half(const tv_fbank *fb, float *re, float *im) {
         }
         j |= bit;
         if (i < j) {
-            float tr = re[i]; re[i] = re[j]; re[j] = tr;
-            float ti = im[i]; im[i] = im[j]; im[j] = ti;
+            float tr = re[i];
+            re[i] = re[j];
+            re[j] = tr;
+            float ti = im[i];
+            im[i] = im[j];
+            im[j] = ti;
         }
     }
     for (int len = 2; len <= H; len <<= 1) {
@@ -103,9 +103,7 @@ void tv_fbank_frame(const tv_fbank *fb, const float *x, size_t len, size_t off, 
     } else {
         for (int j = 0; j < TV_FBANK_LEN; j++) {
             ptrdiff_t s = start + j;
-            while (s < 0 || s >= n) {
-                s = s < 0 ? -s - 1 : 2 * n - 1 - s;
-            }
+            while (s < 0 || s >= n) { s = s < 0 ? -s - 1 : 2 * n - 1 - s; }
             w[j] = x[(size_t)s - off];
         }
     }
@@ -178,10 +176,11 @@ static void fbank_block_task(void *vctx, size_t blk) {
     }
 }
 
-void tv_fbank_frames(const tv_fbank *fb, const float *x, size_t len, size_t off, size_t lo, size_t hi, float *out, tv_pool *pool) {
+void tv_fbank_frames(const tv_fbank *fb, const float *x, size_t len, size_t off, size_t lo, size_t hi, float *out,
+                     tv_pool *pool) {
     if (hi <= lo) return;
     size_t count = hi - lo;
     size_t n_blocks = (count + 63) / 64;
-    fb_task_ctx ctx = { fb, x, len, off, lo, hi, out };
+    fb_task_ctx ctx = {fb, x, len, off, lo, hi, out};
     tv_pool_run(pool, n_blocks, count * 10000, fbank_block_task, &ctx);
 }
