@@ -333,8 +333,7 @@ static int load_linear_named(tzf_file *f, const char *wname, const char *bname, 
         out->k_pad = (int)t->row_pad;
         out->group = (int)t->group;
         out->n_groups = (int)t->n_groups;
-        if (f->src.map && f->src.mem && t->raw_off <= f->src.total_len &&
-            t->raw_len <= f->src.total_len - t->raw_off) {
+        if (f->src.map && f->src.mem && t->raw_off <= f->src.total_len && t->raw_len <= f->src.total_len - t->raw_off) {
             out->q = (uint8_t *)(uintptr_t)(f->src.mem + t->raw_off);
             out->q_borrowed = 1;
         } else {

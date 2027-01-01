@@ -568,14 +568,13 @@ void tv_zap_free(tv_zapformer *z) {
     memset(z, 0, sizeof(*z));
 }
 
-
 /* ---------- Stateful chunk-by-chunk Zapformer streaming ---------- */
 typedef struct {
-    float *k_cache;     /* left_s * qdim */
-    float *v_cache;     /* left_s * vdim */
-    float *wm_cumsum;   /* vdim */
-    float *rwb;         /* (heads * pd) * n_lags (precomputed once) */
-    float *conv_cache;  /* (kernel - 1) * dim */
+    float *k_cache; /* left_s * qdim */
+    float *v_cache; /* left_s * vdim */
+    float *wm_cumsum; /* vdim */
+    float *rwb; /* (heads * pd) * n_lags (precomputed once) */
+    float *conv_cache; /* (kernel - 1) * dim */
     float *conv_cumsum; /* dim */
     float cseq_run;
     int cache_len;

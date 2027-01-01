@@ -808,24 +808,36 @@ static void linear_rows_task(void *vctx, size_t blk) {
                     const float *w1 = l->f32 + (size_t)(r + 1) * cols;
                     const float *w2 = l->f32 + (size_t)(r + 2) * cols;
                     const float *w3 = l->f32 + (size_t)(r + 3) * cols;
-                    float32x4_t a00 = vdupq_n_f32(0.0f), a01 = vdupq_n_f32(0.0f), a02 = vdupq_n_f32(0.0f), a03 = vdupq_n_f32(0.0f);
-                    float32x4_t a10 = vdupq_n_f32(0.0f), a11 = vdupq_n_f32(0.0f), a12 = vdupq_n_f32(0.0f), a13 = vdupq_n_f32(0.0f);
-                    float32x4_t a20 = vdupq_n_f32(0.0f), a21 = vdupq_n_f32(0.0f), a22 = vdupq_n_f32(0.0f), a23 = vdupq_n_f32(0.0f);
-                    float32x4_t a30 = vdupq_n_f32(0.0f), a31 = vdupq_n_f32(0.0f), a32 = vdupq_n_f32(0.0f), a33 = vdupq_n_f32(0.0f);
+                    float32x4_t a00 = vdupq_n_f32(0.0f), a01 = vdupq_n_f32(0.0f), a02 = vdupq_n_f32(0.0f),
+                                a03 = vdupq_n_f32(0.0f);
+                    float32x4_t a10 = vdupq_n_f32(0.0f), a11 = vdupq_n_f32(0.0f), a12 = vdupq_n_f32(0.0f),
+                                a13 = vdupq_n_f32(0.0f);
+                    float32x4_t a20 = vdupq_n_f32(0.0f), a21 = vdupq_n_f32(0.0f), a22 = vdupq_n_f32(0.0f),
+                                a23 = vdupq_n_f32(0.0f);
+                    float32x4_t a30 = vdupq_n_f32(0.0f), a31 = vdupq_n_f32(0.0f), a32 = vdupq_n_f32(0.0f),
+                                a33 = vdupq_n_f32(0.0f);
                     int j = 0;
                     for (; j + 4 <= cols; j += 4) {
                         float32x4_t xv0 = vld1q_f32(x0 + j), xv1 = vld1q_f32(x1 + j);
                         float32x4_t xv2 = vld1q_f32(x2 + j), xv3 = vld1q_f32(x3 + j);
                         float32x4_t wv0 = vld1q_f32(w0 + j), wv1 = vld1q_f32(w1 + j);
                         float32x4_t wv2 = vld1q_f32(w2 + j), wv3 = vld1q_f32(w3 + j);
-                        a00 = vfmaq_f32(a00, wv0, xv0); a01 = vfmaq_f32(a01, wv1, xv0);
-                        a02 = vfmaq_f32(a02, wv2, xv0); a03 = vfmaq_f32(a03, wv3, xv0);
-                        a10 = vfmaq_f32(a10, wv0, xv1); a11 = vfmaq_f32(a11, wv1, xv1);
-                        a12 = vfmaq_f32(a12, wv2, xv1); a13 = vfmaq_f32(a13, wv3, xv1);
-                        a20 = vfmaq_f32(a20, wv0, xv2); a21 = vfmaq_f32(a21, wv1, xv2);
-                        a22 = vfmaq_f32(a22, wv2, xv2); a23 = vfmaq_f32(a23, wv3, xv2);
-                        a30 = vfmaq_f32(a30, wv0, xv3); a31 = vfmaq_f32(a31, wv1, xv3);
-                        a32 = vfmaq_f32(a32, wv2, xv3); a33 = vfmaq_f32(a33, wv3, xv3);
+                        a00 = vfmaq_f32(a00, wv0, xv0);
+                        a01 = vfmaq_f32(a01, wv1, xv0);
+                        a02 = vfmaq_f32(a02, wv2, xv0);
+                        a03 = vfmaq_f32(a03, wv3, xv0);
+                        a10 = vfmaq_f32(a10, wv0, xv1);
+                        a11 = vfmaq_f32(a11, wv1, xv1);
+                        a12 = vfmaq_f32(a12, wv2, xv1);
+                        a13 = vfmaq_f32(a13, wv3, xv1);
+                        a20 = vfmaq_f32(a20, wv0, xv2);
+                        a21 = vfmaq_f32(a21, wv1, xv2);
+                        a22 = vfmaq_f32(a22, wv2, xv2);
+                        a23 = vfmaq_f32(a23, wv3, xv2);
+                        a30 = vfmaq_f32(a30, wv0, xv3);
+                        a31 = vfmaq_f32(a31, wv1, xv3);
+                        a32 = vfmaq_f32(a32, wv2, xv3);
+                        a33 = vfmaq_f32(a33, wv3, xv3);
                     }
                     float32x4_t b4 = l->bias ? vld1q_f32(l->bias + r) : vdupq_n_f32(0.0f);
                     float32x4_t r0 = vaddq_f32(b4, vpaddq_f32(vpaddq_f32(a00, a01), vpaddq_f32(a02, a03)));
@@ -840,8 +852,10 @@ static void linear_rows_task(void *vctx, size_t blk) {
                         float x0j = x0[j], x1j = x1[j], x2j = x2[j], x3j = x3[j];
                         for (int k = 0; k < 4; k++) {
                             float wf = l->f32[(size_t)(r + k) * cols + j];
-                            y0[r + k] += wf * x0j; y1[r + k] += wf * x1j;
-                            y2[r + k] += wf * x2j; y3[r + k] += wf * x3j;
+                            y0[r + k] += wf * x0j;
+                            y1[r + k] += wf * x1j;
+                            y2[r + k] += wf * x2j;
+                            y3[r + k] += wf * x3j;
                         }
                     }
                 }
@@ -863,10 +877,15 @@ static void linear_rows_task(void *vctx, size_t blk) {
                     float sv2 = vgetq_lane_f32(s4, 2), sv3 = vgetq_lane_f32(s4, 3);
                     for (; j < cols; j++) {
                         float wf = wp[j];
-                        sv0 += wf * x0[j]; sv1 += wf * x1[j];
-                        sv2 += wf * x2[j]; sv3 += wf * x3[j];
+                        sv0 += wf * x0[j];
+                        sv1 += wf * x1[j];
+                        sv2 += wf * x2[j];
+                        sv3 += wf * x3[j];
                     }
-                    y0[r] = b + sv0; y1[r] = b + sv1; y2[r] = b + sv2; y3[r] = b + sv3;
+                    y0[r] = b + sv0;
+                    y1[r] = b + sv1;
+                    y2[r] = b + sv2;
+                    y3[r] = b + sv3;
                 }
             }
             for (; i < m; i++) {
@@ -906,10 +925,14 @@ static void linear_rows_task(void *vctx, size_t blk) {
                         __m256 xv1 = _mm256_loadu_ps(x1 + j);
                         __m256 xv2 = _mm256_loadu_ps(x2 + j);
                         __m256 xv3 = _mm256_loadu_ps(x3 + j);
-                        a00 = _mm256_fmadd_ps(wv0, xv0, a00); a01 = _mm256_fmadd_ps(wv1, xv0, a01);
-                        a10 = _mm256_fmadd_ps(wv0, xv1, a10); a11 = _mm256_fmadd_ps(wv1, xv1, a11);
-                        a20 = _mm256_fmadd_ps(wv0, xv2, a20); a21 = _mm256_fmadd_ps(wv1, xv2, a21);
-                        a30 = _mm256_fmadd_ps(wv0, xv3, a30); a31 = _mm256_fmadd_ps(wv1, xv3, a31);
+                        a00 = _mm256_fmadd_ps(wv0, xv0, a00);
+                        a01 = _mm256_fmadd_ps(wv1, xv0, a01);
+                        a10 = _mm256_fmadd_ps(wv0, xv1, a10);
+                        a11 = _mm256_fmadd_ps(wv1, xv1, a11);
+                        a20 = _mm256_fmadd_ps(wv0, xv2, a20);
+                        a21 = _mm256_fmadd_ps(wv1, xv2, a21);
+                        a30 = _mm256_fmadd_ps(wv0, xv3, a30);
+                        a31 = _mm256_fmadd_ps(wv1, xv3, a31);
                     }
                     __m256 t0 = _mm256_hadd_ps(_mm256_hadd_ps(a00, a10), _mm256_hadd_ps(a20, a30));
                     __m256 t1 = _mm256_hadd_ps(_mm256_hadd_ps(a01, a11), _mm256_hadd_ps(a21, a31));
@@ -918,17 +941,25 @@ static void linear_rows_task(void *vctx, size_t blk) {
                     _mm_storeu_ps(s1, _mm_add_ps(_mm256_castps256_ps128(t1), _mm256_extractf128_ps(t1, 1)));
                     for (; j < cols; j++) {
                         float wf0 = w0[j], wf1 = w1[j];
-                        s0[0] += wf0 * x0[j]; s1[0] += wf1 * x0[j];
-                        s0[1] += wf0 * x1[j]; s1[1] += wf1 * x1[j];
-                        s0[2] += wf0 * x2[j]; s1[2] += wf1 * x2[j];
-                        s0[3] += wf0 * x3[j]; s1[3] += wf1 * x3[j];
+                        s0[0] += wf0 * x0[j];
+                        s1[0] += wf1 * x0[j];
+                        s0[1] += wf0 * x1[j];
+                        s1[1] += wf1 * x1[j];
+                        s0[2] += wf0 * x2[j];
+                        s1[2] += wf1 * x2[j];
+                        s0[3] += wf0 * x3[j];
+                        s1[3] += wf1 * x3[j];
                     }
                     float b0 = l->bias ? l->bias[r] : 0.0f;
                     float b1 = l->bias ? l->bias[r + 1] : 0.0f;
-                    y0[r] = b0 + s0[0]; y0[r + 1] = b1 + s1[0];
-                    y1[r] = b0 + s0[1]; y1[r + 1] = b1 + s1[1];
-                    y2[r] = b0 + s0[2]; y2[r + 1] = b1 + s1[2];
-                    y3[r] = b0 + s0[3]; y3[r + 1] = b1 + s1[3];
+                    y0[r] = b0 + s0[0];
+                    y0[r + 1] = b1 + s1[0];
+                    y1[r] = b0 + s0[1];
+                    y1[r + 1] = b1 + s1[1];
+                    y2[r] = b0 + s0[2];
+                    y2[r + 1] = b1 + s1[2];
+                    y3[r] = b0 + s0[3];
+                    y3[r + 1] = b1 + s1[3];
                 }
                 for (; r < n1; r++) {
                     const float *wp = l->f32 + (size_t)r * cols;
@@ -947,11 +978,16 @@ static void linear_rows_task(void *vctx, size_t blk) {
                     _mm_storeu_ps(s4, _mm_add_ps(_mm256_castps256_ps128(t), _mm256_extractf128_ps(t, 1)));
                     for (; j < cols; j++) {
                         float wf = wp[j];
-                        s4[0] += wf * x0[j]; s4[1] += wf * x1[j];
-                        s4[2] += wf * x2[j]; s4[3] += wf * x3[j];
+                        s4[0] += wf * x0[j];
+                        s4[1] += wf * x1[j];
+                        s4[2] += wf * x2[j];
+                        s4[3] += wf * x3[j];
                     }
                     float b = l->bias ? l->bias[r] : 0.0f;
-                    y0[r] = b + s4[0]; y1[r] = b + s4[1]; y2[r] = b + s4[2]; y3[r] = b + s4[3];
+                    y0[r] = b + s4[0];
+                    y1[r] = b + s4[1];
+                    y2[r] = b + s4[2];
+                    y3[r] = b + s4[3];
                 }
             }
             for (; i < m; i++) {
