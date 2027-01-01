@@ -490,6 +490,7 @@ static tv_token *tv_decode_beam_rnnt(const tinyasr_models *m, const float *enc, 
                 next[n_next++] = tmp;
             }
         }
+        if (n_next == 0) continue;
         for (int hi = 0; hi < nh; hi++) hyp_free(&hyps[hi]);
         for (int ni = 0; ni < n_next; ni++) {
             if (next[ni].pending) {

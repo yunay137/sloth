@@ -347,7 +347,10 @@ tv_ctx_graph *tv_ctx_from_sources(const tinyasr_models *m, int lang, const char 
         }
         /* lowercase ASCII variant */
         char low[96];
-        snprintf(low, sizeof(low), "%s", phrases[i]);
+        size_t plen = phrases[i] ? strlen(phrases[i]) : 0;
+        if (plen >= sizeof(low)) plen = sizeof(low) - 1;
+        if (phrases[i]) memcpy(low, phrases[i], plen);
+        low[plen] = 0;
         for (char *q = low; *q; q++)
             if (*q >= 'A' && *q <= 'Z') *q = (char)(*q - 'A' + 'a');
         if (strcmp(low, phrases[i]) != 0) {
@@ -369,7 +372,7 @@ tv_ctx_graph *tv_ctx_from_phrase_list(const tinyasr_models *m, int lang, const c
                                       int n, float default_score) {
     if (!m || !phrases || n <= 0 || lang < 0 || lang >= m->n_langs) return NULL;
     if (default_score <= 0.0f || !isfinite(default_score)) default_score = TV_CTX_DEFAULT_SCORE;
-    uint32_t(*seqs)[16] = (uint32_t(*)[16])tv_calloc((size_t)TV_CTX_MAX_SEQ, sizeof(*seqs));
+    uint32_t (*seqs)[16] = (uint32_t (*)[16])tv_calloc((size_t)TV_CTX_MAX_SEQ, sizeof(*seqs));
     int *seqlen = (int *)tv_calloc((size_t)TV_CTX_MAX_SEQ, sizeof(int));
     float *scores = (float *)tv_calloc((size_t)TV_CTX_MAX_SEQ, sizeof(float));
     int ns = 0;
@@ -384,7 +387,10 @@ tv_ctx_graph *tv_ctx_from_phrase_list(const tinyasr_models *m, int lang, const c
         if (!phrases[i] || !phrases[i][0]) continue;
         float sc = (boosts && boosts[i] > 0.0f) ? boosts[i] : default_score;
         char low[128];
-        snprintf(low, sizeof low, "%s", phrases[i]);
+        size_t plen = strlen(phrases[i]);
+        if (plen >= sizeof(low)) plen = sizeof(low) - 1;
+        memcpy(low, phrases[i], plen);
+        low[plen] = 0;
         for (char *q = low; *q; q++)
             if (*q >= 'A' && *q <= 'Z') *q = (char)(*q - 'A' + 'a');
         const char *forms[2] = {phrases[i], low};

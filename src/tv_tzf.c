@@ -247,7 +247,10 @@ static float *load_tensor_f32(tzf_file *f, const char *name, size_t expect_len) 
         }
         return out;
     }
-    if (t->ndim == 0 || t->dims[0] == 0) return NULL;
+    if (t->ndim == 0 || t->dims[0] == 0) {
+        free(out);
+        return NULL;
+    }
     size_t rows = t->dims[0];
     if (rows == 0) {
         free(out);
