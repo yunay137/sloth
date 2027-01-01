@@ -2,7 +2,35 @@
 
 FLEURS test split, NFC normalisation, punctuation stripped before scoring. Beam 4, 1 thread. Clip counts are the full test split for the languages below. 95% bootstrap intervals are over utterances.
 
-The original engine on `main` cannot load the Zapformer packs (`bn`, `ta-te-kn-ml`, `gu-bn-pa-si-or-as`). Those languages have no baseline WER. Full-split after numbers for Assamese, Bengali, Gujarati, Kannada, Malayalam, Odia, Punjabi, Tamil, and Telugu were still running when this file was written.
+The original engine on `main` cannot load the Zapformer packs (`bn`, `ta-te-kn-ml`, `gu-bn-pa-si-or-as`). Those languages have no baseline WER.
+
+The nine-language run was capped to save time. Assamese, Tamil, and Telugu were scored on the first 100 FLEURS test clips, with 95% bootstrap CI. Bengali, Gujarati, and Kannada 100-clip WER, CER, RTFx, and RSS were printed before that run was stopped; the JSON with CI was not written, so those rows have no CI. Malayalam, Odia, and Punjabi were not scored. No scored language in this table is over 40% WER.
+
+A full Assamese split was also measured before the cap: stream n=984 WER 23.3% CER 6.6% RTFx 1.1 RSS 135.2 MB; full n=984 WER 23.1% CER 6.3% RTFx 6.0 RSS 135.5 MB. That run was stopped before the CI JSON was written.
+
+## Assamese, Tamil, Telugu (100 clips)
+
+| Lang | Mode | Clips | WER | 95% CI | CER | RTFx | RSS |
+| --- | --- | ---: | ---: | --- | ---: | ---: | ---: |
+| as | stream | 100 | 20.9% | 18.1–23.6% | 6.9% | 1.1x | 132.8 MB |
+| as | full | 100 | 20.8% | 18.1–23.6% | 6.7% | 6.1x | 132.7 MB |
+| ta | stream | 100 | 28.5% | 24.0–32.7% | 10.3% | 1.2x | 133.7 MB |
+| ta | full | 100 | 28.4% | 22.9–34.9% | 9.8% | 6.1x | 173.6 MB |
+| te | stream | 100 | 21.6% | 18.7–23.8% | 5.0% | 1.2x | 132.0 MB |
+| te | full | 100 | 21.6% | 18.7–23.8% | 5.0% | 6.2x | 131.2 MB |
+
+Tamil full peak RSS was 173.6 MB on this host, higher than the other Zapformer rows.
+
+## Bengali, Gujarati, Kannada (100 clips, CI not retained)
+
+| Lang | Mode | Clips | WER | CER | RTFx | RSS |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| bn | stream | 100 | 16.0% | 5.1% | 1.1x | 129.7 MB |
+| bn | full | 100 | 15.7% | 5.0% | 6.1x | 130.1 MB |
+| gu | stream | 100 | 20.1% | 4.4% | 1.2x | 117.6 MB |
+| gu | full | 100 | 20.1% | 4.4% | 6.3x | 117.2 MB |
+| kn | stream | 100 | 20.7% | 6.1% | 1.4x | 132.9 MB |
+| kn | full | 100 | 19.7% | 4.3% | 6.2x | 131.7 MB |
 
 ## Hindi, Marathi, Urdu, English
 
