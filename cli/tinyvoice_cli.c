@@ -45,27 +45,51 @@ static void print_words_text(const char *json, int add_space_prefix) {
 
 static void usage(const char *prog) {
     fprintf(stderr,
-            "tinyvoice - ultra-fast lightweight Telegram TinyASR C11 engine\n"
-            "backend: %s | api v%u\n\n"
-            "Usage: %s --model <path.tzf> --lang <code> --audio <path.wav> [options]\n"
-            "  --stream          Use real-time chunk streaming mode\n"
-            "  --instant <ms>    Enable DFlash2-style speculative live typing hop (e.g. 80)\n"
-            "  --no-vad-skip     Disable silence-chunk skipping\n"
-            "  --beam <N>        Beam width for full-context pass (default: 4, 1=greedy)\n"
-            "  --threads <N>     Worker threads (default: 1; use big-core count on phone)\n"
-            "  --json            Print raw JSON events/words with timestamps\n"
-            "  --bench           Report load time, inference ms, RTFx, and peak RSS\n",
-            tinyvoice_backend_name(), tinyasr_version(), prog);
+        "tinyvoice - ultra-fast lightweight Telegram TinyASR C11 engine\n"
+        "backend: %s | api v%u\n\n"
+        "Usage: %s --model <path.tzf> --lang <code> --audio <path.wav> [options]\n"
+        "       %s --pack <dir|pack.json> --lang <code> --audio <path.wav> [options]\n"
+        "       %s --list-packs <dir>\n"
+        "       %s --validate-pack <dir|pack.json>\n"
+        "       %s --probe-lid <tinylid.bin>\n"
+        "  --stream          Use real-time chunk streaming mode\n"
+        "  --instant <ms>    Enable DFlash2-style speculative live typing hop (e.g. 80)\n"
+        "  --no-vad-skip     Disable silence-chunk skipping\n"
+        "  --beam <N>        Beam width for full-context pass (default: 4, 1=greedy)\n"
+        "  --threads <N>     Worker threads (default: 1; use big-core count on phone)\n"
+        "  --json            Print raw JSON events/words with timestamps\n"
+        "  --bench           Report load time, inference ms, RTFx, and peak RSS\n",
+        tinyvoice_backend_name(), tinyasr_version(), prog, prog, prog, prog, prog);
+}
+
+static void print_pack(const tinyvoice_pack_info *p) {
+    printf("id=%s version=%s kind=%s license=%s arch=%s tzf=%d langs=",
+           p->id, p->version, p->kind, p->license, p->arch[0] ? p->arch : "-", p->tzf_version);
+    for (int i = 0; i < p->n_langs; i++) {
+        if (i) putchar(',');
+        fputs(p->langs[i], stdout);
+        if (p->scripts[i][0]) printf("/%s", p->scripts[i]);
+    }
+    printf(" asr=%s size=%llu\n", p->asr_path[0] ? p->asr_path : "-",
+           (unsigned long long)p->asr_size);
 }
 
 int main(int argc, char **argv) {
     const char *model_path = NULL;
+    const char *pack_path = NULL;
+    const char *list_packs = NULL;
+    const char *validate_pack = NULL;
+    const char *probe_lid = NULL;
     const char *audio_path = NULL;
     const char *lang = "en";
     int stream = 0, beam = 4, threads = 1, json_out = 0, bench = 0, instant_ms = 0, vad_skip = 1;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--model") == 0 && i + 1 < argc) model_path = argv[++i];
+        else if (strcmp(argv[i], "--pack") == 0 && i + 1 < argc) pack_path = argv[++i];
+        else if (strcmp(argv[i], "--list-packs") == 0 && i + 1 < argc) list_packs = argv[++i];
+        else if (strcmp(argv[i], "--validate-pack") == 0 && i + 1 < argc) validate_pack = argv[++i];
+        else if (strcmp(argv[i], "--probe-lid") == 0 && i + 1 < argc) probe_lid = argv[++i];
         else if (strcmp(argv[i], "--audio") == 0 && i + 1 < argc) audio_path = argv[++i];
         else if (strcmp(argv[i], "--lang") == 0 && i + 1 < argc) lang = argv[++i];
         else if (strcmp(argv[i], "--beam") == 0 && i + 1 < argc) beam = atoi(argv[++i]);
@@ -86,14 +110,51 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
-    if (!model_path || !audio_path) {
+    if (list_packs) {
+        tinyvoice_pack_info packs[32];
+        char err[256] = {0};
+        int n = tinyvoice_pack_list(list_packs, packs, 32, err, sizeof(err));
+        if (n < 0) { fprintf(stderr, "error: %s\n", err); return 1; }
+        printf("%d pack(s)\n", n);
+        int show = n < 32 ? n : 32;
+        for (int i = 0; i < show; i++) print_pack(&packs[i]);
+        return 0;
+    }
+    if (validate_pack) {
+        tinyvoice_pack_info info;
+        char err[256] = {0};
+        if (!tinyvoice_pack_validate(validate_pack, &info, err, sizeof(err))) {
+            fprintf(stderr, "invalid pack: %s\n", err);
+            return 1;
+        }
+        printf("valid ");
+        print_pack(&info);
+        return 0;
+    }
+    if (probe_lid) {
+        tinyvoice_lid_info info;
+        char err[256] = {0};
+        if (!tinyvoice_lid_probe_file(probe_lid, &info, err, sizeof(err))) {
+            fprintf(stderr, "invalid tinylid: %s\n", err);
+            return 1;
+        }
+        printf("tinylid langs=%d dim=%u layers=%u bytes=%zu\n", info.n_langs, info.dim, info.n_layers, info.bytes);
+        for (int i = 0; i < info.n_langs; i++) {
+            if (i) putchar(' ');
+            fputs(info.langs[i], stdout);
+        }
+        putchar('\n');
+        return 0;
+    }
+    if ((!model_path && !pack_path) || !audio_path) {
         usage(argv[0]);
         return 1;
     }
 
     char err[512] = {0};
     double t0 = now_sec();
-    tinyasr_models *m = tinyasr_load_file(model_path, NULL, err, sizeof(err));
+    tinyasr_models *m = pack_path ? tinyvoice_pack_load(pack_path, err, sizeof(err))
+                                  : tinyasr_load_file(model_path, NULL, err, sizeof(err));
     double load_ms = (now_sec() - t0) * 1000.0;
     if (!m) {
         fprintf(stderr, "error loading model: %s\n", err);

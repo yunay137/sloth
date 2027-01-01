@@ -1,7 +1,9 @@
 #include "tv_internal.h"
+#include "tv_sha256.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
 
 /* Always-on checks: assert() disappears under NDEBUG and would silently skip tests. */
 #define CHECK(cond) \
@@ -546,6 +548,127 @@ static void test_realloc_helper(void) {
     printf("[PASS] tv_realloc keeps the original pointer on misuse/failure paths\n");
 }
 
+static void write_file(const char *path, const void *data, size_t n) {
+    FILE *fp = fopen(path, "wb");
+    CHECK(fp);
+    CHECK(fwrite(data, 1, n, fp) == n);
+    fclose(fp);
+}
+
+static void test_sha256_and_packs(void) {
+    /* SHA-256("abc") from FIPS 180-4. */
+    tv_sha256_ctx ctx;
+    uint8_t hash[32];
+    char hex[65];
+    tv_sha256_init(&ctx);
+    tv_sha256_update(&ctx, "abc", 3);
+    tv_sha256_final(&ctx, hash);
+    tv_sha256_hex(hash, hex);
+    CHECK(strcmp(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == 0);
+    printf("[PASS] sha256 abc\n");
+
+    char dir[] = "/tmp/sloth-pack-test-XXXXXX";
+    CHECK(mkdtemp(dir));
+    char model_path[256], manifest[256];
+    snprintf(model_path, sizeof(model_path), "%s/toy.tzf", dir);
+    snprintf(manifest, sizeof(manifest), "%s/pack.json", dir);
+
+    /* Minimal TZF6-like header: magic, empty config, empty text, empty tensors, one piece. */
+    tzf_buf b = {0};
+    tzf_put(&b, "TZF3", 4);
+    tzf_u32(&b, 1);
+    tzf_cfg(&b, "n_langs", 1);
+    tzf_u32(&b, 1);
+    tzf_str(&b, "lang.0");
+    tzf_str(&b, "hi");
+    tzf_u32(&b, 0);
+    tzf_u32(&b, 1);
+    tzf_str(&b, "<blk>");
+    write_file(model_path, b.p, b.n);
+
+    uint8_t mh[32];
+    uint64_t msz = 0;
+    CHECK(tv_sha256_file(model_path, mh, &msz));
+    char mhex[65];
+    tv_sha256_hex(mh, mhex);
+
+    char json[1024];
+    snprintf(json, sizeof(json),
+             "{\n"
+             "  \"format\": \"sloth-langpack\",\n"
+             "  \"format_version\": 1,\n"
+             "  \"id\": \"toy-hi\",\n"
+             "  \"version\": \"1.0.0\",\n"
+             "  \"license\": \"Apache-2.0\",\n"
+             "  \"kind\": \"asr\",\n"
+             "  \"arch\": \"zipformer\",\n"
+             "  \"languages\": [{\"code\": \"hi\", \"script\": \"Deva\"}],\n"
+             "  \"files\": [{\"role\": \"asr\", \"path\": \"toy.tzf\", \"sha256\": \"%s\", \"size\": %llu}]\n"
+             "}\n",
+             mhex, (unsigned long long)msz);
+    write_file(manifest, json, strlen(json));
+
+    tinyvoice_pack_info info;
+    char err[160] = {0};
+    CHECK(tinyvoice_pack_validate(dir, &info, err, sizeof(err)));
+    CHECK(strcmp(info.id, "toy-hi") == 0);
+    CHECK(info.n_langs == 1 && strcmp(info.langs[0], "hi") == 0);
+    printf("[PASS] pack validate toy-hi\n");
+
+    tinyvoice_pack_info listed[4];
+    int n = tinyvoice_pack_list(dir, listed, 4, err, sizeof(err));
+    CHECK(n == 1);
+    printf("[PASS] pack list finds toy pack\n");
+
+    /* Checksum mismatch. */
+    snprintf(json, sizeof(json),
+             "{\"format\":\"sloth-langpack\",\"format_version\":1,\"id\":\"toy-hi\",\"version\":\"1.0.0\","
+             "\"license\":\"Apache-2.0\",\"kind\":\"asr\",\"files\":[{\"role\":\"asr\",\"path\":\"toy.tzf\","
+             "\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"size\":%llu}]}\n",
+             (unsigned long long)msz);
+    write_file(manifest, json, strlen(json));
+    CHECK(!tinyvoice_pack_validate(dir, &info, err, sizeof(err)));
+    printf("[PASS] pack reject checksum mismatch (%s)\n", err);
+
+    /* Path traversal. */
+    snprintf(json, sizeof(json),
+             "{\"format\":\"sloth-langpack\",\"format_version\":1,\"id\":\"toy-hi\",\"version\":\"1.0.0\","
+             "\"license\":\"Apache-2.0\",\"kind\":\"asr\",\"files\":[{\"role\":\"asr\",\"path\":\"../toy.tzf\","
+             "\"sha256\":\"%s\",\"size\":%llu}]}\n",
+             mhex, (unsigned long long)msz);
+    write_file(manifest, json, strlen(json));
+    CHECK(!tinyvoice_pack_validate(dir, &info, err, sizeof(err)));
+    printf("[PASS] pack reject path traversal (%s)\n", err);
+
+    free(b.p);
+    unlink(model_path);
+    unlink(manifest);
+    rmdir(dir);
+}
+
+static void test_lid_probe(void) {
+    /* Minimal TLID v1 header with one language "hi". Weights omitted: probe only reads the table. */
+    uint8_t buf[64];
+    memset(buf, 0, sizeof(buf));
+    memcpy(buf, "TLID", 4);
+    buf[4] = 1;
+    buf[8] = 80;          /* n_mels */
+    buf[12] = 0x80; buf[13] = 0x01; /* dim 384 */
+    buf[16] = 6;          /* heads */
+    buf[20] = 1;          /* n_layers */
+    buf[24] = 1;          /* n_langs */
+    buf[28] = 16; buf[29] = 0; buf[30] = 0; buf[31] = 0; /* ffn */
+    buf[32] = 2;          /* code length */
+    buf[33] = 'h';
+    buf[34] = 'i';
+    tinyvoice_lid_info info;
+    char err[80] = {0};
+    CHECK(tinyvoice_lid_probe(buf, 35, &info, err, sizeof(err)));
+    CHECK(info.n_langs == 1 && tinyvoice_lid_has_lang(&info, "hi"));
+    printf("[PASS] tinylid header probe\n");
+}
+
+
 int main(void) {
     test_i4g64_accuracy();
     test_extra_kernels();
@@ -554,6 +677,8 @@ int main(void) {
     test_malformed_tzf_models();
     test_wav_loader();
     test_realloc_helper();
+    test_sha256_and_packs();
+    test_lid_probe();
     printf("ALL UNIT TESTS PASSED.\n");
     return 0;
 }

@@ -19,7 +19,7 @@ endif
 INCLUDES := -Iinclude -Isrc
 SRCS     := src/tv_pool.c src/tv_kernels.c src/tv_fbank.c src/tv_vad.c \
             src/tv_tzf.c src/tv_zipformer.c src/tv_decoder.c src/tv_api.c \
-            src/tv_wav.c
+            src/tv_wav.c src/tv_sha256.c src/tv_pack.c src/tv_lid.c
 OBJS     := $(SRCS:.c=.o)
 
 LIB_A    := libtinyvoice.a
@@ -31,7 +31,7 @@ TEST_BIN := test_kernels
 
 all: $(LIB_A) $(LIB_SO) $(CLI)
 
-%.o: %.c include/tinyasr.h src/tv_internal.h
+%.o: %.c include/tinyasr.h src/tv_internal.h src/tv_sha256.h
 	$(CC) $(CFLAGS) $(ARCH_FLAGS) $(INCLUDES) -c $< -o $@
 
 $(LIB_A): $(OBJS)

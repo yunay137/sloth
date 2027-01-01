@@ -1,0 +1,27 @@
+{
+  "format": "sloth-langpack",
+  "format_version": 1,
+  "id": "hi-mr-ur",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "kind": "asr",
+  "backend": "tinyvoice-zipformer",
+  "arch": "zipformer",
+  "tzf_version": 6,
+  "source": "https://huggingface.co/TelegramMessenger/TinyASR",
+  "languages": [
+    {"code": "hi", "script": "Deva", "output": "mixed-or-native"},
+    {"code": "hi-Deva", "script": "Deva", "output": "native"},
+    {"code": "mr", "script": "Deva", "output": "mixed-or-native"},
+    {"code": "mr-Deva", "script": "Deva", "output": "native"},
+    {"code": "ur", "script": "Arab", "output": "mixed-or-native"}
+  ],
+  "files": [
+    {
+      "role": "asr",
+      "path": "hi-mr-ur.tzf",
+      "sha256": "8b936c34c4aa1857425c016e5e304db87419129d3509835fd539ade5ddd4a133",
+      "size": 42916681
+    }
+  ]
+}
