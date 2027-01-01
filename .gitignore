@@ -9,6 +9,7 @@ test_kernels
 *.tzf
 *.tzf.gz
 *.wav
+*.bin
 mobile/android/build_arm64/
 mobile/ios/build/
 blood_tinyvoice/.blood/
@@ -17,3 +18,6 @@ blood_tinyvoice/.blood/
 **/build/
 **/local.properties
 *.apk
+
+__pycache__/
+*.pyc

@@ -87,6 +87,58 @@ float tinyasr_file_progress(const tinyasr_file *f);
 float tinyasr_file_position(const tinyasr_file *f);
 void tinyasr_file_free(tinyasr_file *f);
 
+/* Language packs (sloth-langpack v1). A pack is a directory with pack.json plus payload files.
+ * Validation checks required fields, safe relative paths, sizes, SHA-256, and TZF/TLID magic
+ * before any model bytes are handed to the ASR loader. */
+#define TINYVOICE_PACK_MAX_LANGS 32
+
+typedef struct {
+    char id[64];
+    char version[32];
+    char license[64];
+    char kind[16];
+    char backend[32];
+    char arch[16];
+    char source[160];
+    char dir[512];
+    char asr_path[768];
+    char asr_sha256[65];
+    uint64_t asr_size;
+    char lid_path[768];
+    char lid_sha256[65];
+    uint64_t lid_size;
+    int tzf_version;
+    int n_langs;
+    char langs[TINYVOICE_PACK_MAX_LANGS][16];
+    char scripts[TINYVOICE_PACK_MAX_LANGS][8];
+} tinyvoice_pack_info;
+
+typedef struct {
+    int tzf_version;
+    char arch[16];
+    int n_langs;
+    char langs[TINYVOICE_PACK_MAX_LANGS][16];
+} tinyvoice_tzf_info;
+
+typedef struct {
+    uint32_t n_mels;
+    uint32_t dim;
+    uint32_t heads;
+    uint32_t n_layers;
+    int n_langs;
+    char langs[128][16];
+    size_t bytes;
+} tinyvoice_lid_info;
+
+int tinyvoice_tzf_probe(const char *path, tinyvoice_tzf_info *out, char *err, size_t err_len);
+int tinyvoice_pack_validate(const char *pack_path, tinyvoice_pack_info *out, char *err, size_t err_len);
+int tinyvoice_pack_list(const char *root, tinyvoice_pack_info *out, int cap, char *err, size_t err_len);
+tinyasr_models *tinyvoice_pack_load(const char *pack_path, char *err, size_t err_len);
+
+int tinyvoice_lid_probe(const uint8_t *buf, size_t len, tinyvoice_lid_info *out, char *err, size_t err_len);
+int tinyvoice_lid_probe_file(const char *path, tinyvoice_lid_info *out, char *err, size_t err_len);
+int tinyvoice_lid_has_lang(const tinyvoice_lid_info *info, const char *code);
+
 #ifdef __cplusplus
 }
 #endif

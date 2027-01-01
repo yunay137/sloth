@@ -53,6 +53,16 @@ gzip -d ./models/models/en-es-it-pt.tzf.gz
 # Full-context (highest accuracy, beam=4)
 ./tinyvoice --model ./models/models/en-es-it-pt.tzf --lang en --audio speech.wav --beam 4 --threads 4 --bench
 
+# Import a checksummed language pack (see docs/LANGPACK.md)
+python3 tools/make_langpack.py --src ./models/models/hi-mr-ur.tzf --out ./packs/hi-mr-ur
+./tinyvoice --validate-pack ./packs/hi-mr-ur
+./tinyvoice --list-packs ./packs
+./tinyvoice --pack ./packs/hi-mr-ur --lang hi --audio speech.wav --beam 4
+```
+
+Hindi/Marathi also expose dual-script codes: `hi` / `mr` may keep English words in Latin; `hi-Deva` / `mr-Deva` force Devanagari. Spoken language ID uses TinyASR `tinylid` (~4 MB); this tree currently probes that file and documents coverage in `docs/INDIC_ROADMAP.md`.
+
+```bash
 # Real-time streaming mode (lowest RAM, live partials)
 ./tinyvoice --model ./models/models/en-es-it-pt.tzf --lang en --audio speech.wav --threads 2 --stream --json
 ```
@@ -116,6 +126,9 @@ Measured on `jfk.wav` (11.00 s, `en-es-it-pt.tzf`, 4 threads):
 - `src/tv_fbank.c` — Kaldi-compatible 80-bin log-mel filterbank (streaming + batch)
 - `src/tv_vad.c` — Lightweight streaming adaptive VAD (< 2 KB RAM)
 - `src/tv_tzf.c` — Streaming `.tzf` (TZF1–TZF7) parser
+- `src/tv_pack.c` — `sloth-langpack` v1 list / validate / load
+- `src/tv_lid.c` — `tinylid` TLID header probe
+- `docs/LANGPACK.md`, `docs/INDIC_ROADMAP.md` — pack format and 22-language plan
 - `src/tv_zipformer.c` — Zipformer2 encoder (full-context + chunk streaming + EOU head)
 - `src/tv_decoder.c` — Stateless RNN-T greedy & modified beam search + word formatting/JSON
 - `src/tv_api.c` — `tinyasr_*` session & file API
