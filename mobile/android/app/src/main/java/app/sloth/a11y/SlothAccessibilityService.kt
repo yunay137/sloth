@@ -16,6 +16,12 @@ class SlothAccessibilityService : AccessibilityService() {
     private lateinit var prefs: SlothPrefs
     private var dictation: DictationController? = null
     private var focused: AccessibilityNodeInfo? = null
+    private var pendingLearn: PendingLearn? = null
+
+    private data class PendingLearn(
+        val snapshot: app.sloth.dictation.FieldSnapshot,
+        val spoken: String
+    )
 
     override fun onServiceConnected() {
         instance = this
@@ -34,6 +40,7 @@ class SlothAccessibilityService : AccessibilityService() {
             return
         }
         refreshFocus()
+        maybeLearnFromEdit(event)
     }
 
     override fun onInterrupt() {
@@ -116,10 +123,8 @@ class SlothAccessibilityService : AccessibilityService() {
                     FieldInserter.apply(live, snap, text, clipboard)
                     overlay.hideCreature()
                     DictationMicService.stop(this)
-                    val edited = live.text?.toString().orEmpty()
-                    if (text.isNotBlank() && edited.contains(text).not() && edited.isNotBlank()) {
-                        app.sloth.learn.EditLearner.remember(this, text, edited.takeLast(80))
-                    }
+                    pendingLearn =
+                        if (text.isNotBlank()) PendingLearn(snap, text) else null
                 },
                 onProfileChanged = { cfg ->
                     if (!cfg.enableCreatureAnimation) {
@@ -141,6 +146,16 @@ class SlothAccessibilityService : AccessibilityService() {
         dictation = null
         overlay.hideCreature()
         DictationMicService.stop(this)
+    }
+
+    private fun maybeLearnFromEdit(event: AccessibilityEvent?) {
+        val pending = pendingLearn ?: return
+        if (event?.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) return
+        val field = event.source?.text?.toString() ?: focused?.text?.toString().orEmpty()
+        val span = app.sloth.learn.EditLearner.dictatedSpan(pending.snapshot, field) ?: return
+        if (span.equals(pending.spoken.trim(), ignoreCase = true)) return
+        app.sloth.learn.EditLearner.remember(this, pending.spoken, span)
+        pendingLearn = null
     }
 
     private fun cursorBounds(node: AccessibilityNodeInfo, field: Rect): Rect {

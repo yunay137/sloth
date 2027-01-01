@@ -27,6 +27,71 @@
             android:textAppearance="?attr/textAppearanceHeadlineMedium"
             android:textColor="?attr/colorOnSurface" />
 
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/onboard_card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_m"
+            android:visibility="gone"
+            app:cardBackgroundColor="?attr/colorSurfaceVariant"
+            app:cardCornerRadius="20dp"
+            app:strokeColor="?attr/colorOutlineVariant"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="@dimen/space_m">
+
+                <ImageView
+                    android:id="@+id/onboard_art"
+                    android:layout_width="match_parent"
+                    android:layout_height="140dp"
+                    android:adjustViewBounds="true"
+                    android:contentDescription="@string/setup"
+                    android:scaleType="centerCrop" />
+
+                <TextView
+                    android:id="@+id/onboard_progress"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_s"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/onboard_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_s"
+                    android:textAppearance="?attr/textAppearanceTitleMedium"
+                    android:textColor="?attr/colorOnSurface" />
+
+                <TextView
+                    android:id="@+id/onboard_body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_s"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="@dimen/type_body" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_onboard_continue"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/touch"
+                    android:layout_marginTop="@dimen/space_m"
+                    android:text="@string/onboard_continue" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_onboard_skip"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/touch"
+                    android:text="@string/onboard_skip" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
         <TextView
             android:id="@+id/status"
             android:layout_width="match_parent"
@@ -57,7 +122,7 @@
             android:inputType="textMultiLine|textCapSentences"
             android:padding="@dimen/space_m"
             android:textColor="?attr/colorOnSurface"
-            android:textColorHint="#6B5A48"
+            android:textColorHint="?attr/colorOnSurfaceVariant"
             android:textSize="@dimen/type_body" />
 
         <TextView

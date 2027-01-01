@@ -8,9 +8,13 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.ArrayAdapter
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import app.sloth.onboarding.OnboardingFlow
+import app.sloth.onboarding.OnboardingStep
+import com.google.android.material.card.MaterialCardView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -41,6 +45,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var powerSpinner: Spinner
     private lateinit var testBox: EditText
     private lateinit var dictate: MaterialButton
+    private lateinit var onboardCard: MaterialCardView
+    private lateinit var onboardArt: ImageView
+    private lateinit var onboardProgress: TextView
+    private lateinit var onboardTitle: TextView
+    private lateinit var onboardBody: TextView
     private var testController: DictationController? = null
     private var testSnapshot: FieldSnapshot? = null
     private var uiPowerMonitor: PowerStateMonitor? = null
@@ -70,6 +79,16 @@ class MainActivity : AppCompatActivity() {
         powerSpinner = findViewById(R.id.power_spinner)
         testBox = findViewById(R.id.test_box)
         dictate = findViewById(R.id.btn_dictate)
+        onboardCard = findViewById(R.id.onboard_card)
+        onboardArt = findViewById(R.id.onboard_art)
+        onboardProgress = findViewById(R.id.onboard_progress)
+        onboardTitle = findViewById(R.id.onboard_title)
+        onboardBody = findViewById(R.id.onboard_body)
+        findViewById<MaterialButton>(R.id.btn_onboard_continue).setOnClickListener { continueOnboarding() }
+        findViewById<MaterialButton>(R.id.btn_onboard_skip).setOnClickListener {
+            prefs.onboardingDone = true
+            refreshOnboarding()
+        }
 
         dictate.setOnClickListener { toggleDictation() }
         findViewById<MaterialButton>(R.id.btn_mic).setOnClickListener { requestMic() }
@@ -112,12 +131,14 @@ class MainActivity : AppCompatActivity() {
         refreshStatus()
         refreshPacks()
         refreshDeviceSummary()
+        refreshOnboarding()
     }
 
     override fun onResume() {
         super.onResume()
         refreshStatus()
         refreshDeviceSummary()
+        refreshOnboarding()
         uiPowerMonitor =
             PowerStateMonitor(this) {
                 runOnUiThread { refreshDeviceSummary() }
@@ -189,11 +210,62 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestMic() {
-        ActivityCompat.requestPermissions(
-            this,
-            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS),
-            1
-        )
+        val needed = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            needed += Manifest.permission.BLUETOOTH_CONNECT
+        }
+        ActivityCompat.requestPermissions(this, needed.toTypedArray(), 1)
+    }
+
+    private fun refreshOnboarding() {
+        if (prefs.onboardingDone) {
+            onboardCard.visibility = android.view.View.GONE
+            return
+        }
+        val mic =
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        val step = OnboardingFlow.current(mic, isA11yEnabled(), store.selected() != null)
+        if (step == OnboardingStep.DONE) {
+            prefs.onboardingDone = true
+            onboardCard.visibility = android.view.View.GONE
+            return
+        }
+        onboardCard.visibility = android.view.View.VISIBLE
+        onboardProgress.text = getString(R.string.onboard_progress, OnboardingFlow.index(step))
+        when (step) {
+            OnboardingStep.MIC -> {
+                onboardArt.setImageResource(R.drawable.sloth_onboarding_1)
+                onboardTitle.text = getString(R.string.onboard_mic_title)
+                onboardBody.text = getString(R.string.onboard_mic_body)
+            }
+            OnboardingStep.ACCESSIBILITY -> {
+                onboardArt.setImageResource(R.drawable.sloth_onboarding_2)
+                onboardTitle.text = getString(R.string.onboard_a11y_title)
+                onboardBody.text = getString(R.string.onboard_a11y_body)
+            }
+            OnboardingStep.PACK -> {
+                onboardArt.setImageResource(R.drawable.sloth_onboarding_3)
+                onboardTitle.text = getString(R.string.onboard_pack_title)
+                onboardBody.text = getString(R.string.onboard_pack_body)
+            }
+            OnboardingStep.DONE -> Unit
+        }
+    }
+
+    private fun continueOnboarding() {
+        val mic =
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        when (OnboardingFlow.current(mic, isA11yEnabled(), store.selected() != null)) {
+            OnboardingStep.MIC -> requestMic()
+            OnboardingStep.ACCESSIBILITY -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            OnboardingStep.PACK -> downloadPack(OfficialPacks.ENGLISH)
+            OnboardingStep.DONE -> {
+                prefs.onboardingDone = true
+                refreshOnboarding()
+            }
+        }
     }
 
     private fun refreshStatus() {
@@ -334,6 +406,7 @@ class MainActivity : AppCompatActivity() {
                         toast("${pack.title} is ready")
                         refreshPacks()
                         refreshStatus()
+                        refreshOnboarding()
                     },
                     onFailure = {
                         toast(it.message ?: "Download failed")
