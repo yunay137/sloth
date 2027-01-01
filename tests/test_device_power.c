@@ -1,28 +1,36 @@
 #include "tinyasr.h"
 #include "tv_internal.h"
-#include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Always-on checks: assert() disappears under NDEBUG and would skip these tests. */
+#define CHECK(cond) \
+    do { \
+        if (!(cond)) { \
+            fprintf(stderr, "CHECK failed: %s (%s:%d)\n", #cond, __FILE__, __LINE__); \
+            exit(1); \
+        } \
+    } while (0)
 
 static void test_cpu_detection(void) {
     tinyvoice_cpu_info info;
     memset(&info, 0xaa, sizeof(info));
     tinyvoice_detect_cpu(&info);
 
-    assert(info.cpu_cores >= 1);
-    assert(info.big_cores >= 1 && info.big_cores <= info.cpu_cores);
-    assert(info.recommended_threads >= 1 && info.recommended_threads <= 4);
-    assert(info.recommended_beam >= 1 && info.recommended_beam <= 4);
-    assert(info.recommended_tier >= TV_TIER_ULTRA_LOW && info.recommended_tier <= TV_TIER_HIGH);
-    assert(info.arch[0] != '\0');
-    assert(tinyvoice_backend_name() != NULL);
+    CHECK(info.cpu_cores >= 1);
+    CHECK(info.big_cores >= 1 && info.big_cores <= info.cpu_cores);
+    CHECK(info.recommended_threads >= 1 && info.recommended_threads <= 4);
+    CHECK(info.recommended_beam >= 1 && info.recommended_beam <= 4);
+    CHECK(info.recommended_tier >= TV_TIER_ULTRA_LOW && info.recommended_tier <= TV_TIER_HIGH);
+    CHECK(info.arch[0] != '\0');
+    CHECK(tinyvoice_backend_name() != NULL);
 
     /* Second call should return identical cached info */
     tinyvoice_cpu_info info2;
     tinyvoice_detect_cpu(&info2);
-    assert(memcmp(&info, &info2, sizeof(info)) == 0);
+    CHECK(memcmp(&info, &info2, sizeof(info)) == 0);
 
     printf("[PASS] test_cpu_detection (arch=%s backend=%s cores=%u big=%u khz=%u simd=0x%x tier=%d threads=%u)\n",
            info.arch, tinyvoice_backend_name(), info.cpu_cores, info.big_cores, info.max_khz, info.simd_flags,
@@ -40,32 +48,32 @@ static void pool_square_task(void *ctx, size_t i) {
 
 static void test_pool_power_modes(void) {
     tv_pool *p = tv_pool_create(4);
-    assert(p != NULL);
-    assert(tv_pool_get_power_mode(p) == TV_POWER_BALANCED);
+    CHECK(p != NULL);
+    CHECK(tv_pool_get_power_mode(p) == TV_POWER_BALANCED);
 
     const size_t N = 512;
     float *ref = (float *)calloc(N, sizeof(float));
     float *out = (float *)calloc(N, sizeof(float));
-    assert(ref && out);
+    CHECK(ref && out);
     for (size_t i = 0; i < N; i++) ref[i] = (float)(i * i);
 
     int modes[3] = {TV_POWER_PERFORMANCE, TV_POWER_BALANCED, TV_POWER_BATTERY_SAVER};
     for (int mi = 0; mi < 3; mi++) {
         tv_pool_set_power_mode(p, modes[mi]);
-        assert(tv_pool_get_power_mode(p) == modes[mi]);
+        CHECK(tv_pool_get_power_mode(p) == modes[mi]);
         memset(out, 0, N * sizeof(float));
         pool_test_ctx ctx = {out};
         tv_pool_run(p, N, 1000000, pool_square_task, &ctx);
         for (size_t i = 0; i < N; i++) {
-            assert(fabsf(out[i] - ref[i]) < 1e-5f);
+            CHECK(fabsf(out[i] - ref[i]) < 1e-5f);
         }
     }
 
     /* Clamping out-of-range power modes */
     tv_pool_set_power_mode(p, -99);
-    assert(tv_pool_get_power_mode(p) == TV_POWER_PERFORMANCE);
+    CHECK(tv_pool_get_power_mode(p) == TV_POWER_PERFORMANCE);
     tv_pool_set_power_mode(p, 99);
-    assert(tv_pool_get_power_mode(p) == TV_POWER_BATTERY_SAVER);
+    CHECK(tv_pool_get_power_mode(p) == TV_POWER_BATTERY_SAVER);
 
     free(ref);
     free(out);
@@ -90,9 +98,9 @@ static void test_vad_quiet_and_aggressiveness(void) {
         tv_vad_init(&v, 0.45f, 0.25f);
         tv_vad_set_aggressiveness(&v, agg);
         for (int f = 0; f < 10; f++) tv_vad_process(&v, sil, 320);
-        assert(v.in_speech == 0);
+        CHECK(v.in_speech == 0);
         for (int f = 0; f < 8; f++) tv_vad_process(&v, quiet_voice, 320);
-        assert(v.in_speech == 1);
+        CHECK(v.in_speech == 1);
     }
 
     /* Aggressive mode (2) rejects silence quickly (shorter hangover) and detects normal voice */
@@ -100,11 +108,11 @@ static void test_vad_quiet_and_aggressiveness(void) {
     tv_vad_init(&va, 0.45f, 0.25f);
     tv_vad_set_aggressiveness(&va, 2);
     for (int f = 0; f < 10; f++) tv_vad_process(&va, sil, 320);
-    assert(va.in_speech == 0);
+    CHECK(va.in_speech == 0);
     for (int f = 0; f < 5; f++) tv_vad_process(&va, loud_voice, 320);
-    assert(va.in_speech == 1);
+    CHECK(va.in_speech == 1);
     for (int f = 0; f < 10; f++) tv_vad_process(&va, sil, 320);
-    assert(va.in_speech == 0);
+    CHECK(va.in_speech == 0);
 
     printf("[PASS] test_vad_quiet_and_aggressiveness\n");
 }
@@ -112,10 +120,10 @@ static void test_vad_quiet_and_aggressiveness(void) {
 static void assert_itn(const char *lang, const char *in, const char *expected) {
     char buf[512];
     int n = tinyvoice_itn(lang, in, buf, sizeof(buf));
-    assert(n >= 0);
+    CHECK(n >= 0);
     if (strcmp(buf, expected) != 0) {
         fprintf(stderr, "ITN mismatch for \"%s\": got \"%s\", expected \"%s\"\n", in, buf, expected);
-        assert(0);
+        CHECK(0);
     }
 }
 
@@ -140,9 +148,9 @@ static void test_itn_formatting(void) {
     assert_itn("en", "one day two friends went home", "one day two friends went home");
     /* Null / empty safety */
     char small[4];
-    assert(tinyvoice_itn("en", "", small, sizeof(small)) == 0);
-    assert(tinyvoice_itn("en", NULL, small, sizeof(small)) == -1);
-    assert(tinyvoice_itn("en", "hello", NULL, 0) == -1);
+    CHECK(tinyvoice_itn("en", "", small, sizeof(small)) == 0);
+    CHECK(tinyvoice_itn("en", NULL, small, sizeof(small)) == -1);
+    CHECK(tinyvoice_itn("en", "hello", NULL, 0) == -1);
 
     printf("[PASS] test_itn_formatting\n");
 }
