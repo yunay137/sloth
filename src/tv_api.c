@@ -256,11 +256,6 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
         if (!is_finish) {
             append_samples(&s->open_pcm, &s->open_pcm_len, &s->open_pcm_cap, pcm, n);
         }
-        if (s->open_pcm_len > 25 * TV_SAMPLE_RATE) {
-            size_t drop = s->open_pcm_len - 25 * TV_SAMPLE_RATE;
-            memmove(s->open_pcm, s->open_pcm + drop, (s->open_pcm_len - drop) * sizeof(float));
-            s->open_pcm_len -= drop;
-        }
         tv_vad_process(&s->vad, pcm, n);
     }
     size_t total_samples = s->audio0 + s->audio_len;
@@ -462,44 +457,76 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
         s->last_json = (char *)tv_malloc(3);
         strcpy(s->last_json, "[]");
     } else if ((is_finish || auto_committed) && (s->n_open > 0 || s->open_pcm_len > TV_SAMPLE_RATE / 5)) {
+        float *pass_enc = NULL;
+        int pass_te = 0;
         if (s->second_pass_enabled && s->open_pcm_len >= (size_t)(TV_SAMPLE_RATE / 5)) {
-            size_t nf = tv_fbank_num_frames(s->open_pcm_len);
-            if (nf >= 16) {
+            const size_t win = 25 * TV_SAMPLE_RATE;
+            size_t cursor = 0;
+            tv_token *all = NULL;
+            int nall = 0, cap = 0;
+            int beam = (s->low_cpu && !is_finish) ? 1 : (int)s->beam;
+            int windows = 0;
+            while (cursor < s->open_pcm_len) {
+                size_t take = s->open_pcm_len - cursor;
+                if (take > win) take = win;
+                size_t nf = tv_fbank_num_frames(take);
+                if (nf >= 16) {
+                    float *feats = (float *)tv_malloc(nf * TV_FBANK_BINS * sizeof(float));
+                    tv_fbank_frames(&m->fb, s->open_pcm + cursor, take, 0, 0, nf, feats, m->pool);
+                    int te = 0;
+                    float *enc = tv_encode_full(m, feats, (int)nf, s->lang, &te);
+                    free(feats);
+                    if (enc && te > 0) {
+                        int nt = 0;
+                        tv_decoding d;
+                        tv_dec_init(m, &d, s->lang);
+                        tv_token *toks = tv_decode_search(m, enc, te, s->lang, &d, beam, 0, s->ctx_graph, &nt);
+                        tv_dec_free(&d);
+                        if (toks && nt > 0) {
+                            if (nall + nt > cap) {
+                                cap = nall + nt;
+                                all = (tv_token *)tv_xrealloc(all, (size_t)cap * sizeof(tv_token));
+                            }
+                            memcpy(all + nall, toks, (size_t)nt * sizeof(tv_token));
+                            nall += nt;
+                        }
+                        free(toks);
+                        windows++;
+                        if (windows == 1 && cursor + take >= s->open_pcm_len) {
+                            pass_enc = enc;
+                            pass_te = te;
+                            enc = NULL;
+                        }
+                    }
+                    free(enc);
+                }
+                cursor += take;
+            }
+            if (nall > 0) {
+                free(s->open_toks);
+                s->open_toks = all;
+                s->n_open = nall;
+                s->cap_open = nall;
+            } else {
+                free(all);
+            }
+        }
+        float eou_p = -1.0f;
+        if (m->has_head && s->open_pcm_len >= 16 * 160) {
+            if (pass_enc && pass_te > 0) {
+                eou_p = tv_head_prob(m, pass_enc, pass_te, s->open_toks, s->n_open);
+            } else {
+                size_t nf = tv_fbank_num_frames(s->open_pcm_len);
                 float *feats = (float *)tv_malloc(nf * TV_FBANK_BINS * sizeof(float));
                 tv_fbank_frames(&m->fb, s->open_pcm, s->open_pcm_len, 0, 0, nf, feats, m->pool);
                 int te = 0;
                 float *enc = tv_encode_full(m, feats, (int)nf, s->lang, &te);
                 free(feats);
-                if (enc && te > 0) {
-                    int nt = 0;
-                    int beam = (s->low_cpu && !is_finish) ? 1 : (int)s->beam;
-                    tv_decoding d;
-                    tv_dec_init(m, &d, s->lang);
-                    tv_token *toks = tv_decode_search(m, enc, te, s->lang, &d, beam, 0, s->ctx_graph, &nt);
-                    tv_dec_free(&d);
-                    if (toks && nt > 0) {
-                        free(s->open_toks);
-                        s->open_toks = toks;
-                        s->n_open = nt;
-                        s->cap_open = nt;
-                    } else {
-                        free(toks);
-                    }
-                }
+                if (enc) eou_p = tv_head_prob(m, enc, te, s->open_toks, s->n_open);
                 free(enc);
             }
         }
-        float eou_p = -1.0f;
-        if (m->has_head && s->open_pcm_len >= 16 * 160) {
-            size_t nf = tv_fbank_num_frames(s->open_pcm_len);
-            float *feats = (float *)tv_malloc(nf * TV_FBANK_BINS * sizeof(float));
-            tv_fbank_frames(&m->fb, s->open_pcm, s->open_pcm_len, 0, 0, nf, feats, m->pool);
-            int te = 0;
-            float *enc = tv_encode_full(m, feats, (int)nf, s->lang, &te);
-            free(feats);
-            if (enc) eou_p = tv_head_prob(m, enc, te, s->open_toks, s->n_open);
-            free(enc);
-        }
+        free(pass_enc);
         int nw = 0;
         tv_word *ws =
             tv_tokens_to_words(m, s->open_toks, s->n_open, s->lang, 0.0f, 1, s->punctuate_enabled ? 0 : 1, &nw);

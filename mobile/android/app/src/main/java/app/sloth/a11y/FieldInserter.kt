@@ -24,6 +24,7 @@ object FieldInserter {
         clipboard: ClipboardManager
     ): Boolean {
         val rendered = FieldComposer.render(snapshot, dictated)
+        if (node.text?.toString() == rendered.text) return true
         val args =
             Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, rendered.text)
