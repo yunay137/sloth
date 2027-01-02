@@ -29,6 +29,7 @@ import app.sloth.dictation.DictationController
 import app.sloth.dictation.FieldComposer
 import app.sloth.dictation.FieldSnapshot
 import app.sloth.notes.NoteSink
+import app.sloth.packs.LanguageLabels
 import app.sloth.packs.LanguagePackStore
 import app.sloth.packs.OfficialPack
 import app.sloth.packs.OfficialPacks
@@ -50,6 +51,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var onboardArt: KiyoMascotView
     private lateinit var statusDetail: TextView
     private lateinit var restrictedButton: MaterialButton
+    private lateinit var errorBanner: TextView
+    private lateinit var languageEmpty: TextView
+    private lateinit var onboardContinue: MaterialButton
     private lateinit var onboardProgress: TextView
     private lateinit var onboardTitle: TextView
     private lateinit var onboardBody: TextView
@@ -67,7 +71,7 @@ class MainActivity : AppCompatActivity() {
                     refreshPacks()
                     refreshStatus()
                 },
-                onFailure = { toast(it.message ?: "Could not add that pack") }
+                onFailure = { showError(it.message ?: getString(R.string.error_import)) }
             )
         }
 
@@ -88,6 +92,9 @@ class MainActivity : AppCompatActivity() {
         onboardArt = findViewById(R.id.onboard_art)
         statusDetail = findViewById(R.id.status_detail)
         restrictedButton = findViewById(R.id.btn_onboard_restricted)
+        errorBanner = findViewById(R.id.error_banner)
+        languageEmpty = findViewById(R.id.language_empty)
+        onboardContinue = findViewById(R.id.btn_onboard_continue)
         onboardProgress = findViewById(R.id.onboard_progress)
         onboardTitle = findViewById(R.id.onboard_title)
         onboardBody = findViewById(R.id.onboard_body)
@@ -232,7 +239,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshOnboarding() {
         if (prefs.onboardingDone) {
-            onboardCard.visibility = android.view.View.GONE
+            hideCard(onboardCard)
             return
         }
         val mic =
@@ -241,13 +248,19 @@ class MainActivity : AppCompatActivity() {
         val step = OnboardingFlow.current(mic, isA11yEnabled(), store.selected() != null)
         if (step == OnboardingStep.DONE) {
             prefs.onboardingDone = true
-            onboardCard.visibility = android.view.View.GONE
+            hideCard(onboardCard)
             return
         }
-        onboardCard.visibility = android.view.View.VISIBLE
+        showCard(onboardCard)
         onboardProgress.text = getString(R.string.onboard_progress, OnboardingFlow.index(step))
         restrictedButton.visibility =
             if (step == OnboardingStep.ACCESSIBILITY) android.view.View.VISIBLE else android.view.View.GONE
+        onboardContinue.text =
+            if (step == OnboardingStep.ACCESSIBILITY) {
+                getString(R.string.onboard_a11y_continue)
+            } else {
+                getString(R.string.onboard_continue)
+            }
         onboardArt.mood =
             if (step == OnboardingStep.MIC) KiyoMascotView.Mood.IDLE else KiyoMascotView.Mood.LISTENING
         when (step) {
@@ -300,7 +313,7 @@ class MainActivity : AppCompatActivity() {
             when {
                 !mic -> getString(R.string.need_mic)
                 !pack -> getString(R.string.need_pack)
-                !a11y -> "Ready here. Turn on the bubble for other apps."
+                !a11y -> getString(R.string.ready_here)
                 else -> getString(R.string.ready)
             }
         statusDetail.text =
@@ -327,6 +340,7 @@ class MainActivity : AppCompatActivity() {
                     "$mark: ${p.name}"
                 }
             }
+        languageEmpty.visibility = if (packs.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
         packList.setOnClickListener {
             val current = store.selected() ?: return@setOnClickListener
             if (packs.isEmpty()) return@setOnClickListener
@@ -337,13 +351,11 @@ class MainActivity : AppCompatActivity() {
         }
         val selected = store.selected()
         val langs = selected?.languages ?: emptyList()
+        langSpinner.visibility = if (langs.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
         langSpinner.isEnabled = langs.isNotEmpty()
-        if (langs.isEmpty()) {
-            langSpinner.adapter =
-                ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf(getString(R.string.language_empty)))
-            return
-        }
-        langSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, langs)
+        if (langs.isEmpty()) return
+        langSpinner.adapter =
+            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, langs.map { LanguageLabels.label(it) })
         langSpinner.setSelection(langs.indexOf(prefs.sessionLang).coerceAtLeast(0))
         langSpinner.setOnItemSelectedListener(
             object : android.widget.AdapterView.OnItemSelectedListener {
@@ -434,14 +446,14 @@ class MainActivity : AppCompatActivity() {
                 result.fold(
                     onSuccess = {
                         prefs.sessionLang = pack.defaultLang
+                        errorBanner.visibility = android.view.View.GONE
                         toast("${pack.title} is ready")
                         refreshPacks()
                         refreshStatus()
                         refreshOnboarding()
                     },
                     onFailure = {
-                        toast(it.message ?: getString(R.string.error_download))
-                        status.text = getString(R.string.error_download)
+                        showError(getString(R.string.error_download))
                         refreshStatus()
                     }
                 )
@@ -452,7 +464,7 @@ class MainActivity : AppCompatActivity() {
     private fun pickNotesApp() {
         val candidates = NoteSink.notesCandidates(this)
         if (candidates.isEmpty()) {
-            toast("No notes apps found")
+            showError("No notes app is installed.")
             return
         }
         val labels = candidates.map { it.second }.toTypedArray()
@@ -466,6 +478,38 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+
+    private fun showError(msg: String) {
+        errorBanner.text = msg
+        errorBanner.visibility = android.view.View.VISIBLE
+        errorBanner.alpha = 0f
+        errorBanner.animate().alpha(1f).setDuration(180).start()
+    }
+
+    private fun showCard(card: MaterialCardView) {
+        if (card.visibility == android.view.View.VISIBLE) return
+        card.alpha = 0f
+        card.visibility = android.view.View.VISIBLE
+        card.animate().alpha(1f).setDuration(180).start()
+    }
+
+    private fun hideCard(card: MaterialCardView) {
+        if (card.visibility != android.view.View.VISIBLE) return
+        card.animate().alpha(0f).setDuration(140).withEndAction {
+            card.visibility = android.view.View.GONE
+            card.alpha = 1f
+        }.start()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        refreshStatus()
+        refreshOnboarding()
+    }
 
     override fun onDestroy() {
         uiPowerMonitor?.stop()

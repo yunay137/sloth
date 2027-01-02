@@ -24,5 +24,13 @@
         <item name="android:statusBarColor">@color/sloth_surface</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowAnimationStyle">@style/KiyoWindowAnimation</item>
+    </style>
+
+    <style name="KiyoWindowAnimation" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/kiyo_fade_in</item>
+        <item name="android:activityOpenExitAnimation">@anim/kiyo_fade_out</item>
+        <item name="android:activityCloseEnterAnimation">@anim/kiyo_fade_in</item>
+        <item name="android:activityCloseExitAnimation">@anim/kiyo_fade_out</item>
     </style>
 </resources>
