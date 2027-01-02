@@ -233,6 +233,14 @@ static int cfg_get_range(const tzf_file *f, const char *key, int32_t lo, int32_t
     return 1;
 }
 
+static float *borrow_tensor_f32(const tzf_file *f, const tzf_meta *t) {
+    if (!f->src.map || !f->src.mem || !t || t->kind != 0) return NULL;
+    if (t->raw_off > f->src.total_len || t->raw_len > f->src.total_len - t->raw_off) return NULL;
+    const uint8_t *p = f->src.mem + t->raw_off;
+    if (((uintptr_t)p & 3u) != 0) return NULL;
+    return (float *)(uintptr_t)p;
+}
+
 static float *load_tensor_f32(tzf_file *f, const char *name, size_t expect_len) {
     tzf_meta *t = find_tensor(f, name);
     if (!t) return NULL;
@@ -333,8 +341,13 @@ static int load_linear_named(tzf_file *f, const char *wname, const char *bname, 
         out->k_pad = (int)t->row_pad;
         out->group = (int)t->group;
         out->n_groups = (int)t->n_groups;
-        out->q = (uint8_t *)tv_malloc(t->raw_len);
-        if (!src_read_at(&f->src, t->raw_off, out->q, t->raw_len)) return 0;
+        if (f->src.map && f->src.mem && t->raw_off <= f->src.total_len && t->raw_len <= f->src.total_len - t->raw_off) {
+            out->q = (uint8_t *)(uintptr_t)(f->src.mem + t->raw_off);
+            out->q_borrowed = 1;
+        } else {
+            out->q = (uint8_t *)tv_malloc(t->raw_len);
+            if (!src_read_at(&f->src, t->raw_off, out->q, t->raw_len)) return 0;
+        }
         out->s = read_scales_f32(f, t, (size_t)rows * t->n_groups);
         if (!out->s) {
             tv_linear_free(out);
@@ -345,8 +358,13 @@ static int load_linear_named(tzf_file *f, const char *wname, const char *bname, 
         out->k_pad = cols;
         out->group = cols;
         out->n_groups = 1;
-        out->f32 = load_tensor_f32(f, wname, (size_t)rows * cols);
-        if (!out->f32) return 0;
+        out->f32 = borrow_tensor_f32(f, t);
+        if (out->f32) {
+            out->f32_borrowed = 1;
+        } else {
+            out->f32 = load_tensor_f32(f, wname, (size_t)rows * cols);
+            if (!out->f32) return 0;
+        }
     }
     if (bname) {
         out->bias = load_tensor_f32(f, bname, (size_t)rows);
@@ -765,8 +783,15 @@ static int load_zapformer(tzf_file *f, tinyasr_models *m) {
         st->n_layers = nl;
         snprintf(base, sizeof(base), "encoder.encoders.%d", s);
         snprintf(k, sizeof(k), "%s.proj.weight", base);
-        float *pw = load_tensor_f32(f, k, (size_t)dim * d0 * ds);
-        if (!pw) return 0;
+        tzf_meta *pt = find_tensor(f, k);
+        if (!pt || meta_numel(pt) != (size_t)dim * d0 * ds) return 0;
+        float *pw = borrow_tensor_f32(f, pt);
+        if (pw) {
+            st->proj.f32_borrowed = 1;
+        } else {
+            pw = load_tensor_f32(f, k, (size_t)dim * d0 * ds);
+            if (!pw) return 0;
+        }
         st->proj.kind = TV_W_F32;
         st->proj.rows = dim;
         st->proj.cols = d0 * ds;
@@ -774,16 +799,6 @@ static int load_zapformer(tzf_file *f, tinyasr_models *m) {
         st->proj.group = d0 * ds;
         st->proj.n_groups = 1;
         st->proj.f32 = pw;
-        float *pwt = (float *)tv_malloc((size_t)dim * d0 * ds * sizeof(float));
-        for (int r = 0; r < dim; r++)
-            for (int c = 0; c < d0 * ds; c++) pwt[c * dim + r] = pw[r * (d0 * ds) + c];
-        st->proj_t.kind = TV_W_F32;
-        st->proj_t.rows = d0 * ds;
-        st->proj_t.cols = dim;
-        st->proj_t.k_pad = dim;
-        st->proj_t.group = dim;
-        st->proj_t.n_groups = 1;
-        st->proj_t.f32 = pwt;
         snprintf(k, sizeof(k), "%s.input_scale", base);
         if (!load_scalar_f32(f, k, &st->input_scale)) return 0;
         snprintf(k, sizeof(k), "%s.residual_scales", base);
@@ -897,6 +912,11 @@ static tinyasr_models *build_model_from_tzf(tzf_file *f, char *err, size_t err_l
     if (!m) {
         tv_set_err(err, err_len, "out of memory");
         return NULL;
+    }
+    if (f->src.map_owned && f->src.map) {
+        m->mmap_base = f->src.map;
+        m->mmap_len = f->src.map_len;
+        f->src.map_owned = 0;
     }
     m->n_stacks = n_stacks;
     m->pos_dim = pos_dim;
@@ -1687,5 +1707,8 @@ void tinyasr_free(tinyasr_models *m) {
     }
     tv_fbank_free(&m->fb);
     tv_pool_destroy(m->pool);
+#if !defined(_WIN32)
+    if (m->mmap_base && m->mmap_base != MAP_FAILED) munmap(m->mmap_base, m->mmap_len);
+#endif
     free(m);
 }

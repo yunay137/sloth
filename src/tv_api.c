@@ -102,8 +102,7 @@ struct tinyasr_session {
     float *open_pcm;
     size_t open_pcm_len;
     size_t open_pcm_cap;
-    float *zap_feats;
-    size_t zap_feat_frames;
+    tv_zap_stream_state *zap_state;
     double utter_t0;
 };
 
@@ -161,12 +160,21 @@ tinyasr_session *tinyasr_session_new(const tinyasr_models *m, const char *lang, 
             tv_set_err(err, err_len, "out of memory");
             return NULL;
         }
+    } else {
+        s->zap_state = tv_zap_stream_state_new(m);
+        if (!s->zap_state) {
+            tinyasr_session_free(s);
+            tv_set_err(err, err_len, "out of memory");
+            return NULL;
+        }
     }
     tv_dec_init(m, &s->dec, li);
-    if (!tv_arena_init(&s->arena, s->low_cpu ? (2u * 1024u * 1024u) : (4u * 1024u * 1024u))) {
-        tinyasr_session_free(s);
-        tv_set_err(err, err_len, "out of memory");
-        return NULL;
+    if (!m->is_zap) {
+        if (!tv_arena_init(&s->arena, s->low_cpu ? (2u * 1024u * 1024u) : (4u * 1024u * 1024u))) {
+            tinyasr_session_free(s);
+            tv_set_err(err, err_len, "out of memory");
+            return NULL;
+        }
     }
     s->vad_skip_enabled = 1;
     /* Low-end phones keep the streaming encoder result on commit instead of a second full pass. */
@@ -301,38 +309,10 @@ static const char *session_step(tinyasr_session *s, const float *pcm, size_t n, 
         float *enc = NULL;
         uint32_t frame0 = (uint32_t)((s->chunks * step) / 2);
         if (m->is_zap) {
-            const float *chunk_feats = s->feats + off * TV_FBANK_BINS;
-            int max_f = 2 * (m->left + m->chunk) + 13;
-            if (s->zap_feat_frames == 0) {
-                s->zap_feats = (float *)tv_malloc((size_t)win * TV_FBANK_BINS * sizeof(float));
-                memcpy(s->zap_feats, chunk_feats, (size_t)win * TV_FBANK_BINS * sizeof(float));
-                s->zap_feat_frames = (size_t)win;
-            } else {
-                size_t add = (size_t)step;
-                s->zap_feats =
-                    (float *)tv_xrealloc(s->zap_feats, (s->zap_feat_frames + add) * TV_FBANK_BINS * sizeof(float));
-                memcpy(s->zap_feats + s->zap_feat_frames * TV_FBANK_BINS,
-                       chunk_feats + (size_t)(win - step) * TV_FBANK_BINS, add * TV_FBANK_BINS * sizeof(float));
-                s->zap_feat_frames += add;
-                if ((int)s->zap_feat_frames > max_f) {
-                    size_t drop = s->zap_feat_frames - (size_t)max_f;
-                    memmove(s->zap_feats, s->zap_feats + drop * TV_FBANK_BINS,
-                            (s->zap_feat_frames - drop) * TV_FBANK_BINS * sizeof(float));
-                    s->zap_feat_frames -= drop;
-                }
-            }
-            int zte = 0;
-            float *zenc = tv_zap_encode(m, s->zap_feats, (int)s->zap_feat_frames, s->lang, m->chunk, m->left, &zte);
-            int out_step = m->chunk / 2;
+            enc = tv_zap_encode_chunk(m, s->feats + off * TV_FBANK_BINS, win, s->lang, s->zap_state, &te);
+            int out_step = m->chunk / m->zap.out_ds;
             if (out_step < 1) out_step = 1;
-            int zs = 0, ze = 0;
-            if (zenc && tv_zap_chunk_slice(zte, out_step, &zs, &ze) && ze > zs) {
-                te = ze - zs;
-                enc = (float *)tv_malloc((size_t)te * m->enc_dim * sizeof(float));
-                memcpy(enc, zenc + (size_t)zs * m->enc_dim, (size_t)te * m->enc_dim * sizeof(float));
-                frame0 = (uint32_t)(s->chunks * out_step);
-            }
-            free(zenc);
+            frame0 = (uint32_t)(s->chunks * out_step);
         } else {
             enc = tv_encode_chunk(m, s->feats + off * TV_FBANK_BINS, win, s->lang, s->embed_cache, s->states,
                                   &s->processed, &s->arena, &te);
@@ -608,7 +588,7 @@ void tinyasr_session_free(tinyasr_session *s) {
     free(s->feats);
     free(s->embed_cache);
     free(s->open_pcm);
-    free(s->zap_feats);
+    if (s->zap_state) tv_zap_stream_state_free(s->m, s->zap_state);
     if (s->states) tv_stream_states_free(s->m, s->states);
     tv_dec_free(&s->dec);
     tv_ctx_free(s->ctx_graph);

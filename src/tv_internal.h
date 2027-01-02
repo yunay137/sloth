@@ -183,6 +183,8 @@ typedef struct {
     uint16_t *s16; /* optional f16 scales for minimal RAM */
     float *f32; /* used only when TV_W_F32 */
     float *bias; /* length rows, or NULL */
+    uint8_t q_borrowed; /* 1 if q points into model mmap */
+    uint8_t f32_borrowed; /* 1 if f32 points into model mmap */
 } tv_linear;
 
 void tv_linear_free(tv_linear *l);
@@ -413,7 +415,6 @@ typedef struct {
     int ds;
     int dim;
     tv_linear proj;
-    tv_linear proj_t;
     float input_scale;
     float *residual_scales; /* n_layers + 1 */
     tv_zap_layer *layers;
@@ -533,6 +534,8 @@ struct tinyasr_models {
 
     tv_fbank fb;
     tv_pool *pool;
+    void *mmap_base;
+    size_t mmap_len;
 };
 
 typedef struct {
@@ -576,7 +579,11 @@ float *tv_encode_full(const tinyasr_models *m, const float *feats, int t, int la
 float *tv_zap_encode(const tinyasr_models *m, const float *feats, int t, int lang, int chunk_size, int left_frames,
                      int *out_te);
 void tv_zap_free(tv_zapformer *z);
-int tv_zap_chunk_slice(int te, int out_step, int *start, int *end);
+typedef struct tv_zap_stream_state tv_zap_stream_state;
+tv_zap_stream_state *tv_zap_stream_state_new(const tinyasr_models *m);
+void tv_zap_stream_state_free(const tinyasr_models *m, tv_zap_stream_state *st);
+float *tv_zap_encode_chunk(const tinyasr_models *m, const float *feats, int win_t, int lang, tv_zap_stream_state *st,
+                           int *out_te);
 tv_stack_state *tv_stream_states_new(const tinyasr_models *m);
 void tv_stream_states_free(const tinyasr_models *m, tv_stack_state *states);
 float *tv_encode_chunk(const tinyasr_models *m, const float *feats, int win_t, int lang, float *embed_cache,

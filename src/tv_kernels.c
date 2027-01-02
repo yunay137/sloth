@@ -42,10 +42,10 @@ const char *tinyvoice_backend_name(void) {
 
 void tv_linear_free(tv_linear *l) {
     if (!l) return;
-    free(l->q);
+    if (!l->q_borrowed) free(l->q);
     free(l->s);
     free(l->s16);
-    free(l->f32);
+    if (!l->f32_borrowed) free(l->f32);
     free(l->bias);
     memset(l, 0, sizeof(*l));
 }
@@ -77,7 +77,8 @@ static inline __m256 tv_exp_avx2(__m256 x) {
     const __m256 c3 = _mm256_set1_ps(0.16666667f);
     const __m256 c4 = _mm256_set1_ps(0.041666668f);
     const __m256 c5 = _mm256_set1_ps(0.008333334f);
-    x = _mm256_max_ps(_mm256_set1_ps(-87.3f), _mm256_min_ps(_mm256_set1_ps(88.0f), x));
+    __m256 underflow = _mm256_cmp_ps(x, _mm256_set1_ps(-87.0f), _CMP_LT_OQ);
+    x = _mm256_max_ps(_mm256_set1_ps(-87.0f), _mm256_min_ps(_mm256_set1_ps(88.0f), x));
     __m256 fx = _mm256_round_ps(_mm256_mul_ps(x, log2e), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
     __m256 r = _mm256_fnmadd_ps(fx, ln2_lo, _mm256_fnmadd_ps(fx, ln2_hi, x));
     __m256 p = _mm256_fmadd_ps(c5, r, c4);
@@ -87,7 +88,7 @@ static inline __m256 tv_exp_avx2(__m256 x) {
     p = _mm256_fmadd_ps(p, r, c0);
     __m256i n = _mm256_cvtps_epi32(fx);
     n = _mm256_slli_epi32(_mm256_add_epi32(n, _mm256_set1_epi32(127)), 23);
-    return _mm256_mul_ps(p, _mm256_castsi256_ps(n));
+    return _mm256_andnot_ps(underflow, _mm256_mul_ps(p, _mm256_castsi256_ps(n)));
 }
 
 /* Fast log(1 + t) for t in [0, 1]: degree-5 minimax polynomial (< 2e-5 err) */
@@ -112,7 +113,8 @@ static inline float32x4_t tv_exp_neon(float32x4_t x) {
     const float32x4_t log2e = vdupq_n_f32(1.4426950408889634f);
     const float32x4_t ln2_hi = vdupq_n_f32(0.693359375f);
     const float32x4_t ln2_lo = vdupq_n_f32(-2.12194440e-4f);
-    x = vmaxq_f32(vdupq_n_f32(-87.3f), vminq_f32(vdupq_n_f32(88.0f), x));
+    uint32x4_t ok = vcgeq_f32(x, vdupq_n_f32(-87.0f));
+    x = vmaxq_f32(vdupq_n_f32(-87.0f), vminq_f32(vdupq_n_f32(88.0f), x));
     float32x4_t fx = vrndnq_f32(vmulq_f32(x, log2e));
     float32x4_t r = vfmsq_f32(vfmsq_f32(x, fx, ln2_hi), fx, ln2_lo);
     float32x4_t p = vfmaq_f32(vdupq_n_f32(0.041666668f), vdupq_n_f32(0.008333334f), r);
@@ -121,7 +123,8 @@ static inline float32x4_t tv_exp_neon(float32x4_t x) {
     p = vfmaq_f32(vdupq_n_f32(1.0f), p, r);
     p = vfmaq_f32(vdupq_n_f32(1.0f), p, r);
     int32x4_t n = vshlq_n_s32(vaddq_s32(vcvtq_s32_f32(fx), vdupq_n_s32(127)), 23);
-    return vmulq_f32(p, vreinterpretq_f32_s32(n));
+    float32x4_t res = vmulq_f32(p, vreinterpretq_f32_s32(n));
+    return vreinterpretq_f32_u32(vandq_u32(ok, vreinterpretq_u32_f32(res)));
 }
 
 static inline float32x4_t tv_log1p_01_neon(float32x4_t t) {
@@ -799,7 +802,64 @@ static void linear_rows_task(void *vctx, size_t blk) {
                 float *y1 = c->y + (size_t)(i + 1) * rows;
                 float *y2 = c->y + (size_t)(i + 2) * rows;
                 float *y3 = c->y + (size_t)(i + 3) * rows;
-                for (int r = n0; r < n1; r++) {
+                int r = n0;
+                for (; r + 4 <= n1; r += 4) {
+                    const float *w0 = l->f32 + (size_t)(r + 0) * cols;
+                    const float *w1 = l->f32 + (size_t)(r + 1) * cols;
+                    const float *w2 = l->f32 + (size_t)(r + 2) * cols;
+                    const float *w3 = l->f32 + (size_t)(r + 3) * cols;
+                    float32x4_t a00 = vdupq_n_f32(0.0f), a01 = vdupq_n_f32(0.0f), a02 = vdupq_n_f32(0.0f),
+                                a03 = vdupq_n_f32(0.0f);
+                    float32x4_t a10 = vdupq_n_f32(0.0f), a11 = vdupq_n_f32(0.0f), a12 = vdupq_n_f32(0.0f),
+                                a13 = vdupq_n_f32(0.0f);
+                    float32x4_t a20 = vdupq_n_f32(0.0f), a21 = vdupq_n_f32(0.0f), a22 = vdupq_n_f32(0.0f),
+                                a23 = vdupq_n_f32(0.0f);
+                    float32x4_t a30 = vdupq_n_f32(0.0f), a31 = vdupq_n_f32(0.0f), a32 = vdupq_n_f32(0.0f),
+                                a33 = vdupq_n_f32(0.0f);
+                    int j = 0;
+                    for (; j + 4 <= cols; j += 4) {
+                        float32x4_t xv0 = vld1q_f32(x0 + j), xv1 = vld1q_f32(x1 + j);
+                        float32x4_t xv2 = vld1q_f32(x2 + j), xv3 = vld1q_f32(x3 + j);
+                        float32x4_t wv0 = vld1q_f32(w0 + j), wv1 = vld1q_f32(w1 + j);
+                        float32x4_t wv2 = vld1q_f32(w2 + j), wv3 = vld1q_f32(w3 + j);
+                        a00 = vfmaq_f32(a00, wv0, xv0);
+                        a01 = vfmaq_f32(a01, wv1, xv0);
+                        a02 = vfmaq_f32(a02, wv2, xv0);
+                        a03 = vfmaq_f32(a03, wv3, xv0);
+                        a10 = vfmaq_f32(a10, wv0, xv1);
+                        a11 = vfmaq_f32(a11, wv1, xv1);
+                        a12 = vfmaq_f32(a12, wv2, xv1);
+                        a13 = vfmaq_f32(a13, wv3, xv1);
+                        a20 = vfmaq_f32(a20, wv0, xv2);
+                        a21 = vfmaq_f32(a21, wv1, xv2);
+                        a22 = vfmaq_f32(a22, wv2, xv2);
+                        a23 = vfmaq_f32(a23, wv3, xv2);
+                        a30 = vfmaq_f32(a30, wv0, xv3);
+                        a31 = vfmaq_f32(a31, wv1, xv3);
+                        a32 = vfmaq_f32(a32, wv2, xv3);
+                        a33 = vfmaq_f32(a33, wv3, xv3);
+                    }
+                    float32x4_t b4 = l->bias ? vld1q_f32(l->bias + r) : vdupq_n_f32(0.0f);
+                    float32x4_t r0 = vaddq_f32(b4, vpaddq_f32(vpaddq_f32(a00, a01), vpaddq_f32(a02, a03)));
+                    float32x4_t r1 = vaddq_f32(b4, vpaddq_f32(vpaddq_f32(a10, a11), vpaddq_f32(a12, a13)));
+                    float32x4_t r2 = vaddq_f32(b4, vpaddq_f32(vpaddq_f32(a20, a21), vpaddq_f32(a22, a23)));
+                    float32x4_t r3 = vaddq_f32(b4, vpaddq_f32(vpaddq_f32(a30, a31), vpaddq_f32(a32, a33)));
+                    vst1q_f32(y0 + r, r0);
+                    vst1q_f32(y1 + r, r1);
+                    vst1q_f32(y2 + r, r2);
+                    vst1q_f32(y3 + r, r3);
+                    for (; j < cols; j++) {
+                        float x0j = x0[j], x1j = x1[j], x2j = x2[j], x3j = x3[j];
+                        for (int k = 0; k < 4; k++) {
+                            float wf = l->f32[(size_t)(r + k) * cols + j];
+                            y0[r + k] += wf * x0j;
+                            y1[r + k] += wf * x1j;
+                            y2[r + k] += wf * x2j;
+                            y3[r + k] += wf * x3j;
+                        }
+                    }
+                }
+                for (; r < n1; r++) {
                     const float *wp = l->f32 + (size_t)r * cols;
                     float32x4_t a0 = vdupq_n_f32(0.0f), a1 = vdupq_n_f32(0.0f);
                     float32x4_t a2 = vdupq_n_f32(0.0f), a3 = vdupq_n_f32(0.0f);
@@ -849,7 +909,59 @@ static void linear_rows_task(void *vctx, size_t blk) {
                 float *y1 = c->y + (size_t)(i + 1) * rows;
                 float *y2 = c->y + (size_t)(i + 2) * rows;
                 float *y3 = c->y + (size_t)(i + 3) * rows;
-                for (int r = n0; r < n1; r++) {
+                int r = n0;
+                for (; r + 2 <= n1; r += 2) {
+                    const float *w0 = l->f32 + (size_t)(r + 0) * cols;
+                    const float *w1 = l->f32 + (size_t)(r + 1) * cols;
+                    __m256 a00 = _mm256_setzero_ps(), a01 = _mm256_setzero_ps();
+                    __m256 a10 = _mm256_setzero_ps(), a11 = _mm256_setzero_ps();
+                    __m256 a20 = _mm256_setzero_ps(), a21 = _mm256_setzero_ps();
+                    __m256 a30 = _mm256_setzero_ps(), a31 = _mm256_setzero_ps();
+                    int j = 0;
+                    for (; j + 8 <= cols; j += 8) {
+                        __m256 wv0 = _mm256_loadu_ps(w0 + j);
+                        __m256 wv1 = _mm256_loadu_ps(w1 + j);
+                        __m256 xv0 = _mm256_loadu_ps(x0 + j);
+                        __m256 xv1 = _mm256_loadu_ps(x1 + j);
+                        __m256 xv2 = _mm256_loadu_ps(x2 + j);
+                        __m256 xv3 = _mm256_loadu_ps(x3 + j);
+                        a00 = _mm256_fmadd_ps(wv0, xv0, a00);
+                        a01 = _mm256_fmadd_ps(wv1, xv0, a01);
+                        a10 = _mm256_fmadd_ps(wv0, xv1, a10);
+                        a11 = _mm256_fmadd_ps(wv1, xv1, a11);
+                        a20 = _mm256_fmadd_ps(wv0, xv2, a20);
+                        a21 = _mm256_fmadd_ps(wv1, xv2, a21);
+                        a30 = _mm256_fmadd_ps(wv0, xv3, a30);
+                        a31 = _mm256_fmadd_ps(wv1, xv3, a31);
+                    }
+                    __m256 t0 = _mm256_hadd_ps(_mm256_hadd_ps(a00, a10), _mm256_hadd_ps(a20, a30));
+                    __m256 t1 = _mm256_hadd_ps(_mm256_hadd_ps(a01, a11), _mm256_hadd_ps(a21, a31));
+                    float s0[4], s1[4];
+                    _mm_storeu_ps(s0, _mm_add_ps(_mm256_castps256_ps128(t0), _mm256_extractf128_ps(t0, 1)));
+                    _mm_storeu_ps(s1, _mm_add_ps(_mm256_castps256_ps128(t1), _mm256_extractf128_ps(t1, 1)));
+                    for (; j < cols; j++) {
+                        float wf0 = w0[j], wf1 = w1[j];
+                        s0[0] += wf0 * x0[j];
+                        s1[0] += wf1 * x0[j];
+                        s0[1] += wf0 * x1[j];
+                        s1[1] += wf1 * x1[j];
+                        s0[2] += wf0 * x2[j];
+                        s1[2] += wf1 * x2[j];
+                        s0[3] += wf0 * x3[j];
+                        s1[3] += wf1 * x3[j];
+                    }
+                    float b0 = l->bias ? l->bias[r] : 0.0f;
+                    float b1 = l->bias ? l->bias[r + 1] : 0.0f;
+                    y0[r] = b0 + s0[0];
+                    y0[r + 1] = b1 + s1[0];
+                    y1[r] = b0 + s0[1];
+                    y1[r + 1] = b1 + s1[1];
+                    y2[r] = b0 + s0[2];
+                    y2[r + 1] = b1 + s1[2];
+                    y3[r] = b0 + s0[3];
+                    y3[r + 1] = b1 + s1[3];
+                }
+                for (; r < n1; r++) {
                     const float *wp = l->f32 + (size_t)r * cols;
                     __m256 a0 = _mm256_setzero_ps(), a1 = _mm256_setzero_ps();
                     __m256 a2 = _mm256_setzero_ps(), a3 = _mm256_setzero_ps();
