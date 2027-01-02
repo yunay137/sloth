@@ -54,7 +54,7 @@ class DictationMicService : Service() {
         if (Build.VERSION.SDK_INT < 26) return
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Dictation", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL, "Kiyo dictation", NotificationManager.IMPORTANCE_LOW)
         )
     }
 

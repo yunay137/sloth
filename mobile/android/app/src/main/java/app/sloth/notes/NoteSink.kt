@@ -54,7 +54,7 @@ object NoteSink {
         Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
-            putExtra(Intent.EXTRA_SUBJECT, "Sloth note")
+            putExtra(Intent.EXTRA_SUBJECT, "Kiyo note")
         }
 
     fun rememberIfExplicit(context: Context, intent: Intent?) {

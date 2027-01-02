@@ -15,7 +15,7 @@ enum class OemBatteryFamily(
 ) {
     STOCK_ANDROID(
         "Android",
-        "Sloth works in Optimized and Battery Saver modes with zero background polling. If the keyboard bubble disappears while typing, set Sloth battery usage to Unrestricted."
+        "Kiyo works in Optimized and Battery Saver modes with zero background polling. If the keyboard bubble disappears while typing, set Kiyo battery usage to Unrestricted."
     ),
     XIAOMI_MIUI_HYPEROS(
         "Xiaomi / HyperOS / MIUI",
@@ -50,7 +50,7 @@ data class BatteryOptimizationStatus(
         when {
             isBackgroundRestricted -> "Restricted (OS may pause the keyboard bubble)"
             isStandbyRestricted -> "Standby restricted (bubble may sleep when idle)"
-            isBatterySaverOn -> "Battery Saver active (Sloth switched to ultra-low power)"
+            isBatterySaverOn -> "Battery Saver active (Kiyo switched to ultra-low power)"
             isIgnoringOptimizations -> "Unrestricted (bubble stays responsive)"
             else -> "Optimized (compatible; zero idle battery drain)"
         }

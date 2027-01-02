@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Sloth</string>
-    <string name="a11y_description">Shows a sloth bubble above the keyboard when a text field is focused, then types spoken words into that field.</string>
-    <string name="a11y_summary">Voice typing over any keyboard</string>
-    <string name="bubble_desc">Sloth dictation. Tap to speak. Hold to hide.</string>
+    <string name="app_name">Kiyo</string>
+    <string name="a11y_description">Kiyo, voice typing over any keyboard. Shows a bubble above the keyboard when a text field is focused, then types spoken words into that field.</string>
+    <string name="a11y_summary">Kiyo, voice typing over any keyboard</string>
+    <string name="bubble_desc">Kiyo dictation. Tap to speak. Hold to hide.</string>
     <string name="no_packs">Add a language pack to start.</string>
     <string name="need_mic">Allow the microphone to dictate.</string>
     <string name="need_pack">Add a language pack first.</string>
@@ -38,7 +38,7 @@
     <string name="help_short">Download English or Hindi, tap Dictate, speak, then Stop. The bubble works in other apps after setup.</string>
     <string name="onboard_progress">Step %1$d of 3</string>
     <string name="onboard_mic_title">Allow the microphone</string>
-    <string name="onboard_mic_body">Sloth listens only while you dictate. Audio stays on this phone.</string>
+    <string name="onboard_mic_body">Kiyo listens only while you dictate. Audio stays on this phone.</string>
     <string name="onboard_a11y_title">Turn on the bubble</string>
     <string name="onboard_a11y_body">The bubble sits above any keyboard and types into the field you are using.</string>
     <string name="onboard_pack_title">Download a language</string>
