@@ -50,7 +50,8 @@ class TinyVoiceTranscriber(
     private val onError: ((String) -> Unit)? = null,
     private val onLatency: ((hopMs: Double) -> Unit)? = null,
     private val onAutoStopped: (() -> Unit)? = null,
-    private val onTextUpdate: (text: String, isFinal: Boolean) -> Unit
+    private val onTextUpdate: (text: String, isFinal: Boolean) -> Unit,
+    private val onLevel: ((Float) -> Unit)? = null
 ) {
     private var modelHandle: Long = 0L
     @Volatile private var recording = false
@@ -296,6 +297,16 @@ class TinyVoiceTranscriber(
                 val bytesRead = recorder.read(directBuf, chunkBytes, AudioRecord.READ_BLOCKING)
                 val samples = bytesRead / 2
                 if (samples > 0) {
+                    onLevel?.let { sink ->
+                        var sum = 0.0
+                        val shorts = samples.coerceAtMost(320)
+                        for (i in 0 until shorts) {
+                            val s = directBuf.getShort(i * 2).toInt()
+                            sum += (s * s).toDouble()
+                        }
+                        val rms = kotlin.math.sqrt(sum / shorts.coerceAtLeast(1)) / 32768.0
+                        sink((rms * 4.0).toFloat().coerceIn(0f, 1f))
+                    }
                     val t0 = SystemClock.elapsedRealtimeNanos()
                     val ev = nativeSessionPushPcm16Direct(session, directBuf, samples)
                     val elapsedMs = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6

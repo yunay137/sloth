@@ -130,13 +130,17 @@ class SlothAccessibilityService : AccessibilityService() {
                     if (!cfg.enableCreatureAnimation) {
                         overlay.hideCreature()
                     }
-                }
+                },
+                onLevel = { level -> overlay.setListening(true, level) }
             )
         dictation = controller
         val appName = node.packageName?.toString()
         if (!controller.start(contextHint = listOfNotNull(appName, snap.prefix).joinToString(" ").takeLast(160))) {
             dictation = null
+            overlay.setListening(false)
             DictationMicService.stop(this)
+        } else {
+            overlay.setListening(true)
         }
     }
 
@@ -144,6 +148,7 @@ class SlothAccessibilityService : AccessibilityService() {
         dictation?.stop()
         dictation?.release()
         dictation = null
+        overlay.setListening(false)
         overlay.hideCreature()
         DictationMicService.stop(this)
     }

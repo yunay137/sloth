@@ -12,6 +12,7 @@ import android.widget.ImageView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import app.sloth.mascot.KiyoMascotView
 import app.sloth.onboarding.OnboardingFlow
 import app.sloth.onboarding.OnboardingStep
 import com.google.android.material.card.MaterialCardView
@@ -50,6 +51,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var onboardProgress: TextView
     private lateinit var onboardTitle: TextView
     private lateinit var onboardBody: TextView
+    private lateinit var mascot: KiyoMascotView
     private var testController: DictationController? = null
     private var testSnapshot: FieldSnapshot? = null
     private var uiPowerMonitor: PowerStateMonitor? = null
@@ -84,6 +86,7 @@ class MainActivity : AppCompatActivity() {
         onboardProgress = findViewById(R.id.onboard_progress)
         onboardTitle = findViewById(R.id.onboard_title)
         onboardBody = findViewById(R.id.onboard_body)
+        mascot = findViewById(R.id.mascot)
         findViewById<MaterialButton>(R.id.btn_onboard_continue).setOnClickListener { continueOnboarding() }
         findViewById<MaterialButton>(R.id.btn_onboard_skip).setOnClickListener {
             prefs.onboardingDone = true
@@ -272,9 +275,11 @@ class MainActivity : AppCompatActivity() {
         if (testController?.isRunning == true) {
             status.text = getString(R.string.listening)
             dictate.text = getString(R.string.stop)
+            mascot.mood = KiyoMascotView.Mood.LISTENING
             return
         }
         dictate.text = getString(R.string.dictate)
+        mascot.mood = KiyoMascotView.Mood.IDLE
         val mic =
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
@@ -336,6 +341,7 @@ class MainActivity : AppCompatActivity() {
     private fun toggleDictation() {
         if (testController?.isRunning == true) {
             status.text = getString(R.string.processing)
+            mascot.mood = KiyoMascotView.Mood.IDLE
             testController?.stop()
             testController?.release()
             testController = null
@@ -365,12 +371,14 @@ class MainActivity : AppCompatActivity() {
                     dictate.text = getString(R.string.dictate)
                     testController = null
                 },
-                onProfileChanged = { refreshDeviceSummary() }
+                onProfileChanged = { refreshDeviceSummary() },
+                onLevel = { level -> mascot.voiceLevel = level }
             )
         testController = controller
         if (controller.start(contextHint = snap.prefix)) {
             status.text = getString(R.string.listening)
             dictate.text = getString(R.string.stop)
+            mascot.mood = KiyoMascotView.Mood.LISTENING
         } else {
             testController = null
             toast(getString(R.string.need_pack))

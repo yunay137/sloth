@@ -20,6 +20,7 @@ class DictationController(
     private val onError: (String) -> Unit,
     private val onStopped: (String) -> Unit,
     private val onProfileChanged: ((AdaptiveConfig) -> Unit)? = null,
+    private val onLevel: ((Float) -> Unit)? = null,
     private val punctuator: Punctuator = EnginePunctuator()
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -74,7 +75,8 @@ class DictationController(
                 appContext = context.applicationContext,
                 onError = { msg -> main.post { onError(msg) } },
                 onAutoStopped = { main.post { handleAutoStopped(lang) } },
-                onTextUpdate = { json, _ -> main.post { handleJson(json, lang) } }
+                onTextUpdate = { json, _ -> main.post { handleJson(json, lang) } },
+                onLevel = { level -> main.post { onLevel?.invoke(level) } }
             )
         transcriber = engine
         val started = engine.start(config.threads)

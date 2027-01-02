@@ -7,17 +7,17 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.ImageView
 import app.sloth.R
 import app.sloth.SlothPrefs
 import app.sloth.device.DeviceProfile
+import app.sloth.mascot.KiyoMascotView
 
 class OverlayController(
     private val service: AccessibilityService
 ) {
     private val wm = service.getSystemService(WindowManager::class.java)
     private val prefs = SlothPrefs(service)
-    private var bubble: ImageView? = null
+    private var bubble: KiyoMascotView? = null
     private var creature: PixelCreatureView? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     var onBubbleTap: (() -> Unit)? = null
@@ -29,13 +29,7 @@ class OverlayController(
             return
         }
         val view =
-            ImageView(service).apply {
-                setImageResource(R.drawable.sloth_anim_bubble_idle)
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                setBackgroundColor(0x00000000)
-                post {
-                    (drawable as? android.graphics.drawable.AnimationDrawable)?.start()
-                }
+            KiyoMascotView(service).apply {
                 contentDescription = service.getString(R.string.bubble_desc)
             }
         val size = (64 * service.resources.displayMetrics.density).toInt()
@@ -47,6 +41,11 @@ class OverlayController(
         wm.addView(view, params)
         bubble = view
         bubbleParams = params
+    }
+
+    fun setListening(listening: Boolean, level: Float = 0f) {
+        bubble?.mood = if (listening) KiyoMascotView.Mood.LISTENING else KiyoMascotView.Mood.IDLE
+        bubble?.voiceLevel = level
     }
 
     fun hideBubble() {

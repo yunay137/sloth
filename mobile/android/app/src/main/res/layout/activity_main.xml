@@ -11,12 +11,12 @@
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
-        <ImageView
-            android:layout_width="72dp"
-            android:layout_height="72dp"
+        <app.sloth.mascot.KiyoMascotView
+            android:id="@+id/mascot"
+            android:layout_width="96dp"
+            android:layout_height="96dp"
             android:layout_gravity="center_horizontal"
-            android:contentDescription="@string/app_name"
-            android:src="@drawable/mascot" />
+            android:contentDescription="@string/app_name" />
 
         <TextView
             android:layout_width="match_parent"

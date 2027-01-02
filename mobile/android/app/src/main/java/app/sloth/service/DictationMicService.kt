@@ -21,7 +21,7 @@ class DictationMicService : Service() {
                 .Builder(this, CHANNEL)
                 .setContentTitle(getString(R.string.app_name))
                 .setContentText(getString(R.string.listening))
-                .setSmallIcon(R.drawable.mascot)
+                .setSmallIcon(R.drawable.kiyo_stat)
                 .setOngoing(true)
                 .build()
         val started =

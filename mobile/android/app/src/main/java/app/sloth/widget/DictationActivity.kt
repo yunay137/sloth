@@ -10,11 +10,13 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import app.sloth.R
 import app.sloth.dictation.DictationController
+import app.sloth.mascot.KiyoMascotView
 import app.sloth.notes.NoteSink
 
 class DictationActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var live: TextView
+    private lateinit var mascot: KiyoMascotView
     private var controller: DictationController? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -22,6 +24,7 @@ class DictationActivity : AppCompatActivity() {
         setContentView(R.layout.activity_dictation)
         status = findViewById(R.id.dictation_status)
         live = findViewById(R.id.dictation_live)
+        mascot = findViewById(R.id.dictation_mascot)
         findViewById<Button>(R.id.dictation_stop).setOnClickListener { finishDictation() }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
@@ -41,14 +44,18 @@ class DictationActivity : AppCompatActivity() {
                 onVisibleText = { text, _ -> live.text = text },
                 onError = { msg -> status.text = msg },
                 onStopped = { text ->
+                    mascot.mood = KiyoMascotView.Mood.IDLE
                     if (text.isNotBlank()) {
                         startActivity(NoteSink.createNoteIntent(this, text))
                     }
                     finish()
-                }
+                },
+                onLevel = { level -> mascot.voiceLevel = level }
             )
         controller = c
-        status.text = if (c.start()) getString(R.string.listening) else getString(R.string.need_pack)
+        val started = c.start()
+        mascot.mood = if (started) KiyoMascotView.Mood.LISTENING else KiyoMascotView.Mood.IDLE
+        status.text = if (started) getString(R.string.listening) else getString(R.string.need_pack)
     }
 
     private fun finishDictation() {
