@@ -236,6 +236,7 @@ int main(int argc, char **argv) {
     double ttfw_ms = -1.0;
     double hop_ms[4096];
     int n_hops = 0;
+    int emitted_commit = 0;
     if (stream) {
         tinyasr_session *s = tinyasr_session_new(m, lang, now_sec, (uint32_t)beam, 0, err, sizeof(err));
         if (!s) {
@@ -261,12 +262,17 @@ int main(int argc, char **argv) {
                     ttfw_ms = ((double)(off + cnt) / 16.0) + hdt;
                 }
                 if (json_out) printf("%s\n", ev);
+                else if (strstr(ev, "\"type\":\"commit\"")) {
+                    print_words_text(ev, emitted_commit);
+                    emitted_commit = 1;
+                }
             }
         }
         const char *fin = tinyasr_session_finish(s);
         if (json_out) printf("%s\n", fin ? fin : "[]");
         else {
-            print_words_text(fin, 0);
+            if (fin && strstr(fin, "\"type\":\"commit\"")) print_words_text(fin, emitted_commit);
+            else if (!emitted_commit) print_words_text(fin, 0);
             putchar('\n');
         }
         tinyasr_session_free(s);

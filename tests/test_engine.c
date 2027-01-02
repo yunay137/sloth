@@ -179,19 +179,41 @@ static char *stream_decode(tinyasr_models *m, const char *lang, const float *pcm
     tinyvoice_session_set_punctuate(s, punct);
     tinyvoice_session_set_vad_skip(s, 0);
     if (partial_out) partial_out[0] = 0;
-    const size_t step = 1600;
-    for (size_t off = 0; off < n; off += step) {
-        size_t cnt = off + step <= n ? step : n - off;
-        const char *ev = tinyasr_session_push(s, pcm + off, cnt);
-        if (partial_out && ev && strstr(ev, "\"text\":\"")) json_text(ev, partial_out, partial_cap);
-    }
-    const char *fin = tinyasr_session_finish(s);
     char *out = (char *)calloc(8192, 1);
     if (!out) {
         tinyasr_session_free(s);
         return NULL;
     }
-    json_text(fin, out, 8192);
+    size_t out_len = 0;
+    const size_t step = 1600;
+    for (size_t off = 0; off < n; off += step) {
+        size_t cnt = off + step <= n ? step : n - off;
+        const char *ev = tinyasr_session_push(s, pcm + off, cnt);
+        if (partial_out && ev && strstr(ev, "\"text\":\"")) json_text(ev, partial_out, partial_cap);
+        if (ev && strstr(ev, "\"type\":\"commit\"")) {
+            char piece[8192];
+            json_text(ev, piece, sizeof piece);
+            size_t pl = strlen(piece);
+            if (pl > 0 && out_len + pl + 2 < 8192) {
+                if (out_len) out[out_len++] = ' ';
+                memcpy(out + out_len, piece, pl + 1);
+                out_len += pl;
+            }
+        }
+    }
+    const char *fin = tinyasr_session_finish(s);
+    if (fin && strstr(fin, "\"type\":\"commit\"")) {
+        char piece[8192];
+        json_text(fin, piece, sizeof piece);
+        size_t pl = strlen(piece);
+        if (pl > 0 && out_len + pl + 2 < 8192) {
+            if (out_len) out[out_len++] = ' ';
+            memcpy(out + out_len, piece, pl + 1);
+            out_len += pl;
+        }
+    } else if (out_len == 0) {
+        json_text(fin, out, 8192);
+    }
     tinyasr_session_free(s);
     return out;
 }
