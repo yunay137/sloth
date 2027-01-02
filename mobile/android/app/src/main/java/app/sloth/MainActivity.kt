@@ -8,7 +8,6 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.ArrayAdapter
 import android.widget.EditText
-import android.widget.ImageView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -18,6 +17,7 @@ import app.sloth.onboarding.OnboardingStep
 import com.google.android.material.card.MaterialCardView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import app.sloth.a11y.SlothAccessibilityService
@@ -47,7 +47,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var testBox: EditText
     private lateinit var dictate: MaterialButton
     private lateinit var onboardCard: MaterialCardView
-    private lateinit var onboardArt: ImageView
+    private lateinit var onboardArt: KiyoMascotView
+    private lateinit var statusDetail: TextView
+    private lateinit var restrictedButton: MaterialButton
     private lateinit var onboardProgress: TextView
     private lateinit var onboardTitle: TextView
     private lateinit var onboardBody: TextView
@@ -70,6 +72,7 @@ class MainActivity : AppCompatActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         prefs = SlothPrefs(this)
@@ -83,11 +86,18 @@ class MainActivity : AppCompatActivity() {
         dictate = findViewById(R.id.btn_dictate)
         onboardCard = findViewById(R.id.onboard_card)
         onboardArt = findViewById(R.id.onboard_art)
+        statusDetail = findViewById(R.id.status_detail)
+        restrictedButton = findViewById(R.id.btn_onboard_restricted)
         onboardProgress = findViewById(R.id.onboard_progress)
         onboardTitle = findViewById(R.id.onboard_title)
         onboardBody = findViewById(R.id.onboard_body)
         mascot = findViewById(R.id.mascot)
         findViewById<MaterialButton>(R.id.btn_onboard_continue).setOnClickListener { continueOnboarding() }
+        restrictedButton.setOnClickListener {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:$packageName"))
+            )
+        }
         findViewById<MaterialButton>(R.id.btn_onboard_skip).setOnClickListener {
             prefs.onboardingDone = true
             refreshOnboarding()
@@ -236,19 +246,20 @@ class MainActivity : AppCompatActivity() {
         }
         onboardCard.visibility = android.view.View.VISIBLE
         onboardProgress.text = getString(R.string.onboard_progress, OnboardingFlow.index(step))
+        restrictedButton.visibility =
+            if (step == OnboardingStep.ACCESSIBILITY) android.view.View.VISIBLE else android.view.View.GONE
+        onboardArt.mood =
+            if (step == OnboardingStep.MIC) KiyoMascotView.Mood.IDLE else KiyoMascotView.Mood.LISTENING
         when (step) {
             OnboardingStep.MIC -> {
-                onboardArt.setImageResource(R.drawable.sloth_onboarding_1)
                 onboardTitle.text = getString(R.string.onboard_mic_title)
                 onboardBody.text = getString(R.string.onboard_mic_body)
             }
             OnboardingStep.ACCESSIBILITY -> {
-                onboardArt.setImageResource(R.drawable.sloth_onboarding_2)
                 onboardTitle.text = getString(R.string.onboard_a11y_title)
                 onboardBody.text = getString(R.string.onboard_a11y_body)
             }
             OnboardingStep.PACK -> {
-                onboardArt.setImageResource(R.drawable.sloth_onboarding_3)
                 onboardTitle.text = getString(R.string.onboard_pack_title)
                 onboardBody.text = getString(R.string.onboard_pack_body)
             }
@@ -292,6 +303,12 @@ class MainActivity : AppCompatActivity() {
                 !a11y -> "Ready here. Turn on the bubble for other apps."
                 else -> getString(R.string.ready)
             }
+        statusDetail.text =
+            listOf(
+                getString(if (mic) R.string.status_mic_ok else R.string.status_mic_need),
+                getString(if (a11y) R.string.status_a11y_ok else R.string.status_a11y_need),
+                getString(if (pack) R.string.status_pack_ok else R.string.status_pack_need)
+            ).joinToString("\n")
     }
 
     private fun isA11yEnabled(): Boolean {
@@ -319,7 +336,13 @@ class MainActivity : AppCompatActivity() {
             refreshPacks()
         }
         val selected = store.selected()
-        val langs = selected?.languages ?: listOf("en")
+        val langs = selected?.languages ?: emptyList()
+        langSpinner.isEnabled = langs.isNotEmpty()
+        if (langs.isEmpty()) {
+            langSpinner.adapter =
+                ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf(getString(R.string.language_empty)))
+            return
+        }
         langSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, langs)
         langSpinner.setSelection(langs.indexOf(prefs.sessionLang).coerceAtLeast(0))
         langSpinner.setOnItemSelectedListener(
@@ -417,7 +440,8 @@ class MainActivity : AppCompatActivity() {
                         refreshOnboarding()
                     },
                     onFailure = {
-                        toast(it.message ?: "Download failed")
+                        toast(it.message ?: getString(R.string.error_download))
+                        status.text = getString(R.string.error_download)
                         refreshStatus()
                     }
                 )

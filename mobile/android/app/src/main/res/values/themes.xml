@@ -22,6 +22,7 @@
         <item name="colorOutlineVariant">@color/sloth_outlineVariant</item>
         <item name="android:navigationBarColor">@color/sloth_surface</item>
         <item name="android:statusBarColor">@color/sloth_surface</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 </resources>

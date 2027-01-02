@@ -44,13 +44,12 @@
                 android:orientation="vertical"
                 android:padding="@dimen/space_m">
 
-                <ImageView
+                <app.sloth.mascot.KiyoMascotView
                     android:id="@+id/onboard_art"
-                    android:layout_width="match_parent"
-                    android:layout_height="140dp"
-                    android:adjustViewBounds="true"
-                    android:contentDescription="@string/setup"
-                    android:scaleType="centerCrop" />
+                    android:layout_width="112dp"
+                    android:layout_height="112dp"
+                    android:layout_gravity="center_horizontal"
+                    android:contentDescription="@string/setup" />
 
                 <TextView
                     android:id="@+id/onboard_progress"
@@ -82,6 +81,15 @@
                     android:layout_height="@dimen/touch"
                     android:layout_marginTop="@dimen/space_m"
                     android:text="@string/onboard_continue" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_onboard_restricted"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/touch"
+                    android:layout_marginTop="@dimen/space_s"
+                    android:text="@string/onboard_restricted"
+                    android:visibility="gone" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_onboard_skip"
@@ -124,6 +132,29 @@
             android:textColor="?attr/colorOnSurface"
             android:textColorHint="?attr/colorOnSurfaceVariant"
             android:textSize="@dimen/type_body" />
+
+        <TextView
+            android:id="@+id/status_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_l"
+            android:text="@string/status_title"
+            android:textAppearance="?attr/textAppearanceTitleMedium" />
+
+        <TextView
+            android:id="@+id/status_detail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_s"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="@dimen/type_body" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_m"
+            android:text="@string/language"
+            android:textAppearance="?attr/textAppearanceTitleMedium" />
 
         <TextView
             android:id="@+id/setup_title"
@@ -248,6 +279,23 @@
             android:layout_height="@dimen/touch"
             android:layout_marginTop="@dimen/space_s"
             android:text="@string/choose_notes" />
+
+        <TextView
+            android:id="@+id/about_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_l"
+            android:text="@string/about_title"
+            android:textAppearance="?attr/textAppearanceTitleMedium" />
+
+        <TextView
+            android:id="@+id/about_body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_s"
+            android:text="@string/about_body"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="@dimen/type_body" />
 
         <TextView
             android:id="@+id/help"

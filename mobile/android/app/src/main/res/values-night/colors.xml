@@ -1,26 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="sloth_primary">#E0B57A</color>
-    <color name="sloth_onPrimary">#2A1C10</color>
-    <color name="sloth_primaryContainer">#5A3E24</color>
-    <color name="sloth_onPrimaryContainer">#F6E2C4</color>
-    <color name="sloth_secondary">#8FCCC6</color>
-    <color name="sloth_onSecondary">#0E2422</color>
-    <color name="sloth_secondaryContainer">#1E4542</color>
-    <color name="sloth_onSecondaryContainer">#CDE6E3</color>
-    <color name="sloth_tertiary">#E39A62</color>
-    <color name="sloth_onTertiary">#2A160C</color>
-    <color name="sloth_error">#F0B4AE</color>
+    <color name="sloth_primary">#FF4EAE</color>
+    <color name="sloth_onPrimary">#1A1020</color>
+    <color name="sloth_primaryContainer">#5A2048</color>
+    <color name="sloth_onPrimaryContainer">#FFD6EC</color>
+    <color name="sloth_secondary">#3DFFE0</color>
+    <color name="sloth_onSecondary">#06221E</color>
+    <color name="sloth_secondaryContainer">#163833</color>
+    <color name="sloth_onSecondaryContainer">#C8FFF6</color>
+    <color name="sloth_tertiary">#7A3FE0</color>
+    <color name="sloth_onTertiary">#F6F0FF</color>
+    <color name="sloth_error">#FFB4AE</color>
     <color name="sloth_onError">#3B0E0C</color>
-    <color name="sloth_background">#161310</color>
-    <color name="sloth_onBackground">#F4EFE6</color>
-    <color name="sloth_surface">#161310</color>
-    <color name="sloth_onSurface">#F4EFE6</color>
-    <color name="sloth_surfaceVariant">#3A322A</color>
-    <color name="sloth_onSurfaceVariant">#D2C6B6</color>
-    <color name="sloth_outline">#A89884</color>
-    <color name="sloth_outlineVariant">#4A4036</color>
-    <color name="sloth_inverseSurface">#F4EFE6</color>
-    <color name="sloth_inverseOnSurface">#1B1714</color>
+    <color name="sloth_background">#121016</color>
+    <color name="sloth_onBackground">#FFF6FB</color>
+    <color name="sloth_surface">#121016</color>
+    <color name="sloth_onSurface">#FFF6FB</color>
+    <color name="sloth_surfaceVariant">#2A2233</color>
+    <color name="sloth_onSurfaceVariant">#D2C4DC</color>
+    <color name="sloth_outline">#8E7A9A</color>
+    <color name="sloth_outlineVariant">#3A3144</color>
+    <color name="sloth_inverseSurface">#FFF6FB</color>
+    <color name="sloth_inverseOnSurface">#1A1020</color>
     <color name="sloth_scrim">#000000</color>
 </resources>
